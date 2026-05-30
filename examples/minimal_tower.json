@@ -1,0 +1,27 @@
+{
+  "towerId": "minimal-classic",
+  "initialState": {
+    "hp": 1000,
+    "atk": 10,
+    "def": 10,
+    "yellowKeys": 1,
+    "blueKeys": 0,
+    "redKeys": 0
+  },
+  "actions": [
+    {
+      "id": 1,
+      "label": "pick yellow gem",
+      "kind": "pickItem",
+      "itemId": "yellowGem"
+    },
+    {
+      "id": 2,
+      "label": "open yellow door",
+      "kind": "openDoor",
+      "yellow": 1,
+      "requires": [1]
+    }
+  ]
+}
+

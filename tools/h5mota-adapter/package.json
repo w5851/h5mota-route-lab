@@ -1,0 +1,23 @@
+{
+  "name": "h5mota-adapter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "h5mota-adapter": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "convert": "node dist/cli.js convert",
+    "runtime-probe": "node dist/cli.js runtime-probe",
+    "runtime-trace": "node dist/cli.js runtime-trace"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.0"
+  },
+  "dependencies": {
+    "lz-string": "^1.5.0"
+  }
+}

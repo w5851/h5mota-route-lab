@@ -1,0 +1,11 @@
+[package]
+name = "mota-solvers"
+version = "0.1.0"
+edition = "2021"
+description = "Solver interfaces and early algorithms for Mota route optimization."
+license = "MIT"
+publish = false
+
+[dependencies]
+mota-core = { path = "../mota-core" }
+serde = { version = "1", features = ["derive"] }

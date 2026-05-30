@@ -1,0 +1,20 @@
+[workspace]
+members = [
+    ".",
+    "crates/mota-core",
+    "crates/mota-solvers",
+]
+resolver = "2"
+
+[package]
+name = "h5mota-route-lab"
+version = "0.1.0"
+edition = "2021"
+description = "Route optimization experiments for classic H5 Mota towers."
+license = "MIT"
+publish = false
+
+[dependencies]
+mota-core = { path = "crates/mota-core" }
+mota-solvers = { path = "crates/mota-solvers" }
+serde_json = "1"

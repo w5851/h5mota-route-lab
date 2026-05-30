@@ -1,0 +1,65 @@
+{
+  "source": "examples\\h5mota\\AnonStory\\routes\\AnonStory_20260528204550.replay.debug-0-2565.json",
+  "towerId": "AnonStory",
+  "hard": "Expert",
+  "seed": 685780084,
+  "summary": {
+    "score": 2825732,
+    "formula": "hero.hp + hero.money * 1000 + item:yellowKey * 1000000",
+    "eventVerified": true,
+    "warnings": [
+      "supplied route does not reach the MT25 score event; score is formula-applied to the current replay state"
+    ]
+  },
+  "terminalScore": {
+    "eventId": "AnonStory.MT25.0,2.score",
+    "eventVerified": true,
+    "formula": "hero.hp + hero.money * 1000 + item:yellowKey * 1000000",
+    "sourceEvent": {
+      "floorId": "MT25",
+      "x": 0,
+      "y": 2
+    },
+    "components": {
+      "hp": 39732,
+      "money": 786,
+      "moneyMultiplier": 1000,
+      "moneyScore": 786000,
+      "yellowKey": 2,
+      "yellowKeyMultiplier": 1000000,
+      "yellowKeyScore": 2000000,
+      "total": 2825732
+    },
+    "recordChoice": {
+      "text": "是",
+      "hpAfterRecord": 2825732,
+      "modeledSetValues": [
+        "status:hp += (status:money*1000)",
+        "status:hp += (item:yellowKey*1000000)"
+      ]
+    },
+    "preconditions": {
+      "finalPosition": {
+        "floorId": "MT25",
+        "x": 6,
+        "y": 11,
+        "direction": "down",
+        "floorTitle": "后山 10 区"
+      },
+      "atMt25Entry": true,
+      "atScoreEvent": false,
+      "exp": 656,
+      "expGateSatisfied": true,
+      "retainedYellowKeys": 2,
+      "warnings": [
+        "supplied route does not reach the MT25 score event; score is formula-applied to the current replay state"
+      ]
+    },
+    "changeFloor": {
+      "floorId": "MT26",
+      "x": 6,
+      "y": 11,
+      "direction": "up"
+    }
+  }
+}
