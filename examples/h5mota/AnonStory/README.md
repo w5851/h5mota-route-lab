@@ -13,9 +13,31 @@ User-provided H5Mota sample used as a complex-tower reconnaissance and rejection
 Downloaded/extracted fixture files are intentionally git-ignored:
 
 - `raw/`: extracted project files used by adapter reconnaissance.
+- `runtime/`: full local H5Mota runtime copy used for browser-runtime replay.
 - `AnonStory.zip`: local archive copy.
 
 Do not commit the downloaded tower package or extracted assets unless redistribution permission is confirmed.
+
+## Local Runtime Server
+
+The route-lab can run AnonStory without depending on `<local-runtime>\启动服务.exe`.
+
+Current local runtime copy:
+
+- `examples/h5mota/AnonStory/runtime/`
+
+Start command from the repository root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\start-anonstory-server.ps1
+```
+
+This uses the project-owned Node server at `tools/local-h5mota-server.mjs`, serving from port `1055` by default:
+
+- Game: `http://127.0.0.1:1055/`
+- Editor: `http://127.0.0.1:1055/editor.html`
+
+`runtime/` remains git-ignored because it contains the downloaded tower runtime and assets.
 
 ## Observed Structure
 

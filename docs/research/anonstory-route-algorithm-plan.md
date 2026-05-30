@@ -31,6 +31,26 @@ Every candidate route must be checked by a deterministic evaluator before it is 
 
 The optimizer should start from the supplied route and search near it. Full global exact search over all visible objects is not practical as the first step: the first partition has hundreds of placed monsters/items, nonlocal equipment effects, resource gates, and scripted state changes.
 
+## Engine-Structure Study Gate
+
+Studying the sample project's H5Mota runtime is not optional for AnonStory-scale optimization. It is a direct dependency of the evaluator and route generator.
+
+The useful engine targets are:
+
+- `libs/control.js`: replay action consumption, blocked movement, `move:x:y`, replay pause/resume, and route serialization.
+- `libs/events.js`: battle/open-door/item/change-floor event order and callback timing.
+- `libs/maps.js`: passability, direct-move BFS, trigger semantics, and mutable map blocks.
+- `project/functions.js`: AnonStory-specific battle formulas, auto-clean hooks, score/event logic, shop/equipment/skill behavior.
+- `project/floors/*.js`: local first-arrive, after-battle, after-open-door, and terminal scoring events.
+
+This study should happen before widening search. Without it, a route that looks feasible in an abstract graph can fail official replay because movement actions can trigger adjacent cells, direct moves are conditional on the mutable map, and AnonStory event hooks can hide/open/clean tiles outside the visible route action.
+
+The practical split is:
+
+- Use official runtime traces as regression fixtures for action-boundary truth.
+- Encode only the engine subset needed for `MT0..MT25` into the deterministic evaluator.
+- Keep unsupported semantics explicit in the report, and validate any improved candidate through the official runtime before treating it as a real route.
+
 ## State Model
 
 Initial state should include:

@@ -3,6 +3,7 @@
 /tools/h5mota-adapter/node_modules/
 /tools/h5mota-adapter/dist/
 examples/h5mota/*/raw/
+examples/h5mota/*/runtime/
 examples/h5mota/*/*.zip
 examples/h5mota/*/routes/*.h5route
 examples/h5mota/*/zip-extracted/
