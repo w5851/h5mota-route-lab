@@ -1,7 +1,16 @@
 target/
+.playwright-cli/
+**/.playwright-cli/
 tools/h5mota-adapter/dist/
 tools/h5mota-adapter/node_modules/
 examples/h5mota/*/raw/
+examples/h5mota/*/runtime/
 examples/h5mota/*/*.zip
 examples/h5mota/*/routes/*.h5route
+examples/h5mota/*/routes/*.h5save
+examples/h5mota/*/routes/*.replay.debug-*.json
+examples/h5mota/*/routes/*.runtime-*.json
+examples/h5mota/*/routes/*.runtime-trace-*.json
 examples/h5mota/*/zip-extracted/
+tools/*remote*.ps1
+*.log

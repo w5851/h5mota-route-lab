@@ -1,0 +1,20 @@
+# Research Notes
+
+Research notes capture reusable reasoning, engine semantics, and algorithm design constraints.
+
+## Core Notes
+
+- `algorithm-map.md`: solver families and when they are appropriate.
+- `h5mota-scope.md`: semantic support boundaries for the project.
+- `h5mota-public-project-structure.md`: public H5Mota project layout observations.
+- `anonstory-structure-analysis.md`: AnonStory tower structure and fixture notes.
+- `anonstory-engine-semantics-for-evaluator.md`: official-runtime semantics that the evaluator must respect.
+- `anonstory-route-algorithm-plan.md`: current route-search plan and evidence trail.
+- `pokemon-demo-route-search-analysis.md`: PokemonDemo route-search experiment notes.
+- `route-optimization-discussion-notes.md`: public-safe route optimization discussion summary.
+
+## Writing Rules
+
+- Keep source-of-truth conclusions close to the top when possible.
+- Link to generated artifacts by path, but keep the artifact files in `target/`.
+- Distinguish accepted route evidence from diagnostic model signals.

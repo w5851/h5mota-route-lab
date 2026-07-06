@@ -107,4 +107,3 @@ Initial H5Mota adapter should:
 - No login state or private account state was used.
 - Official zip and raw tower files are local fixtures and are git-ignored.
 - Do not redistribute downloaded tower packages unless permission is confirmed.
-

@@ -134,7 +134,7 @@ interface TraceEvent {
   note?: string;
 }
 
-interface ProjectData {
+export interface ProjectData {
   data: H5MotaData;
   maps: Record<string, H5MotaMapEntry>;
   enemys: Record<string, H5MotaEnemy>;
@@ -142,7 +142,7 @@ interface ProjectData {
   floors: Record<string, H5MotaFloor>;
 }
 
-interface ReplayStats {
+export interface ReplayStats {
   hp: number;
   atk: number;
   def: number;
@@ -228,7 +228,7 @@ interface ActiveItemShop {
   selectCount: number;
 }
 
-interface BattleDamageInfo {
+export interface BattleDamageInfo {
   damage: number;
   turn: number;
   canBattle: boolean;
@@ -292,12 +292,16 @@ interface ReplayBoundarySnapshot {
   state: ReplayDebugState;
 }
 
-interface ReplayDebugState {
+export interface ReplayDebugState {
   base: ReplayStats;
   real: Pick<ReplayStats, "atk" | "def" | "mdef">;
   items: Record<string, number>;
   equipment: Record<string, string>;
   flags: Record<string, number | string | boolean>;
+  mapState?: {
+    clearedCells: string[];
+    hiddenCells: string[];
+  };
   counters: {
     battleDamage: number;
     battleCount: number;
@@ -360,6 +364,21 @@ export async function replayRouteAndWrite(options: {
   await mkdir(dirname(options.out), { recursive: true });
   await writeFile(options.out, `${JSON.stringify(report, null, 2)}\n`, "utf8");
   return report;
+}
+
+export async function loadReplayProjectForSearch(root: string): Promise<ProjectData> {
+  return loadProject(root);
+}
+
+export function computeAnonStoryBattleForSearch(
+  project: ProjectData,
+  snapshotState: ReplayDebugState,
+  enemyId: string
+): BattleDamageInfo | undefined {
+  const enemy = project.enemys[enemyId];
+  if (!enemy) return undefined;
+  const state = hydrateReplayStateFromDebug(snapshotState);
+  return getAnonStoryDamage(project, state, enemy);
 }
 
 export async function replayDecodedRoute(options: {
@@ -530,6 +549,38 @@ function initialState(project: ProjectData, route: DecodedH5Route): ReplayState 
     infeasible: [],
     hiddenCells: new Set(),
     clearedCells: new Set(),
+    arrivedFloors: new Set(),
+    appliedEquipmentActions: [],
+    appliedShopPolicy: [],
+    appliedFirstArrive: [],
+    levelUps: [],
+    blockedBattleAttempts: [],
+    blockedBattleActionIndices: new Set(),
+    pendingLevelUpActions: [],
+    freezeBadgeMenuOpen: false
+  };
+}
+
+function hydrateReplayStateFromDebug(snapshotState: ReplayDebugState): ReplayState {
+  const equipment: Record<number, string | undefined> = {};
+  for (const [slot, itemId] of Object.entries(snapshotState.equipment)) {
+    const index = Number.parseInt(slot, 10);
+    if (Number.isFinite(index)) equipment[index] = itemId;
+  }
+  return {
+    base: { ...snapshotState.base },
+    flags: { ...snapshotState.flags },
+    items: { ...snapshotState.items },
+    equipment,
+    battleDamage: snapshotState.counters.battleDamage,
+    battleCount: snapshotState.counters.battleCount,
+    itemCount: snapshotState.counters.itemCount,
+    shopCount: snapshotState.counters.shopCount,
+    shopStocks: {},
+    unsupported: [],
+    infeasible: [],
+    hiddenCells: new Set(snapshotState.mapState?.hiddenCells ?? []),
+    clearedCells: new Set(snapshotState.mapState?.clearedCells ?? []),
     arrivedFloors: new Set(),
     appliedEquipmentActions: [],
     appliedShopPolicy: [],
@@ -1501,6 +1552,10 @@ function makeDebugState(
     items: sortedPositiveItems(state.items),
     equipment,
     flags: { ...state.flags },
+    mapState: {
+      clearedCells: [...state.clearedCells].sort(),
+      hiddenCells: [...state.hiddenCells].sort()
+    },
     counters: {
       battleDamage: state.battleDamage,
       battleCount: state.battleCount,

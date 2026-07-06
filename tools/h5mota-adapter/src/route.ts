@@ -44,7 +44,7 @@ export async function decodeH5RouteFile(options: {
   project?: string;
 }): Promise<DecodedH5Route> {
   const routeText = (await readFile(options.route, "utf8")).trim();
-  const outer = decompressRequired(routeText, "outer h5route file");
+  const outer = parseRouteOuter(routeText);
   const routeFile = JSON.parse(outer) as H5MotaRouteFile;
   if (!routeFile.route) {
     throw new Error(`No route field found in ${options.route}`);
@@ -247,6 +247,11 @@ function decompressRequired(value: string, label: string): string {
     throw new Error(`Failed to decompress ${label}`);
   }
   return decompressed;
+}
+
+function parseRouteOuter(value: string): string {
+  if (value.startsWith("{")) return value;
+  return decompressRequired(value, "outer h5route file");
 }
 
 async function loadMaps(root: string): Promise<Record<string, H5MotaMapEntry>> {

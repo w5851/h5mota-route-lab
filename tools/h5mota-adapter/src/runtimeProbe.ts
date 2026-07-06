@@ -113,7 +113,7 @@ export async function runtimeProbeRoute(options: RuntimeProbeOptions): Promise<R
   const seed = options.seed ?? route.seed;
   const timeoutMs = options.timeoutMs ?? 30_000;
 
-  if (!hard) {
+  if (hard === undefined) {
     throw new Error("runtime-probe requires route hard metadata or --difficulty");
   }
   if (seed === undefined) {
@@ -181,7 +181,7 @@ export async function runtimeTraceRoute(options: RuntimeTraceOptions): Promise<R
     : undefined;
   const startAction = options.startAction ?? checkpoint?.nextActionIndex ?? 0;
 
-  if (!hard) {
+  if (hard === undefined) {
     throw new Error("runtime-trace requires route hard metadata or --difficulty");
   }
   if (seed === undefined) {
@@ -496,8 +496,7 @@ function browserProbeScript(): string {
     const recordConsumed = reason => {
       const replay = core.status && core.status.replay;
       if (!replay || !replay.toReplay) return;
-      const total = replay.totalList ? replay.totalList.length : probe.actions.length;
-      const consumed = total - replay.toReplay.length;
+      const consumed = probe.actions.length - replay.toReplay.length;
       if (!Number.isFinite(consumed) || consumed <= lastConsumed) return;
       const state = makeSnapshot(core, { includeFlags: probe.includeFlags === true });
       const coalesced = consumed - lastConsumed > 1;
