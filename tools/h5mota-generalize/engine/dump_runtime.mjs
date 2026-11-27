@@ -26,6 +26,7 @@ const dump = await page.evaluate(() => {
           canBreak: !!(ev && ev.canBreak),
           canPass: !!(ev && ev.canPass),
         keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null,
+        winAfter: !!(ev && ev.afterBattle && /win/.test(JSON.stringify(ev.afterBattle))),
         trigger: ev ? ev.trigger : null,
         enemyId: ev && (ev.cls === "enemys" || ev.cls === "enemy48") ? ev.id : null,
       });

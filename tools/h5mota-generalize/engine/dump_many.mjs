@@ -33,10 +33,16 @@ for (const name of names) {
           canPass: !!(ev && ev.canPass),
           keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null,
           trigger: ev ? ev.trigger : null,
+          winAfter: !!(ev && ev.afterBattle && /win/.test(JSON.stringify(ev.afterBattle))),
         });
+      }
+      const itemEffects = {};
+      for (const [iid, it] of Object.entries(core.material.items || {})) {
+        if (it && it.itemEffect) itemEffects[iid] = String(it.itemEffect);
       }
       return {
         floorId: fid, W, H, cells, itemEffects,
+        eventCells: Object.keys(F.events || {}),
         ratio: core.status.thisMap ? core.status.thisMap.ratio : 1,
         values: core.values || {},
         hero: { hp: core.status.hero.hp, atk: core.status.hero.atk, def: core.status.hero.def, mdef: core.status.hero.mdef || 0, loc: { x: core.getHeroLoc("x"), y: core.getHeroLoc("y") } },
