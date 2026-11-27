@@ -96,7 +96,8 @@ export async function getState(page) {
       lock: core.status.lockControl,
       steps: h.steps,
       event: !!core.status.event && core.status.event.id != null ? core.status.event.id : null,
-      win: !!core.status.win,
+      // 这个引擎版本没有 core.status.win：通关的表现是 gameOver=true 且英雄还活着
+      win: !!core.status.win || (!!core.status.gameOver && !!core.status.hero && core.status.hero.hp > 0),
       gameOver: !!core.status.gameOver,
     };
   });

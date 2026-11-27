@@ -37,6 +37,7 @@ export function buildModel(name, opts = {}) {
   // 运行时快照优先：engine/dump_runtime.mjs 直接用引擎的 core.getBlock/core.noPass 导出整张图，
   // 门/开关门/实心/岩浆全部是真实状态，比解析 project.min.js 可靠。
   let usedRuntime = false;
+  let runtimeSnap = null;
   const rtFile = path.join(process.env.H5MOTA_WORK || ".", `runtime_${name}.json`);
   // 允许直接注入一份"刚 dump 的"运行时快照（闭环规划用：每步都重建模型）
   if (opts.runtimeDump) { try { t.__rt = opts.runtimeDump; } catch (e) {} }
@@ -71,6 +72,7 @@ export function buildModel(name, opts = {}) {
           items: { keys: rt.items.keys || {}, tools: rt.items.tools || {}, constants: rt.items.constants || {} },
         };
         if (rt.values) t.data.values = rt.values;
+        runtimeSnap = rt;
         usedRuntime = true;
       }
     } catch (err) { /* 快照坏了就用原来的 */ }
@@ -221,24 +223,51 @@ export function buildModel(name, opts = {}) {
   const keyHp = { redPotion: values.redPotion, bluePotion: values.bluePotion, yellowPotion: values.yellowPotion, greenPotion: values.greenPotion };
   const gem = { redGem: values.redGem, blueGem: values.blueGem, greenGem: values.greenGem };
 
+  // 通用道具效果：直接从引擎的 itemEffect 源码里跑出增量（剑/盾/超级药水/自定义书都能覆盖）
+  // 注意 greenGem 加的是 **mdef** 而不是 def，greenGem 加错了会让模型凭空多防御。
+  const itemFx = {};
+  const fxSrc = (runtimeSnap && runtimeSnap.itemEffects) || null;
+  if (fxSrc) {
+    const ratioNow = (runtimeSnap && runtimeSnap.ratio) || 1;
+    for (const [id, srcRaw] of Object.entries(fxSrc)) {
+      const eff = String(srcRaw);
+      const hero0 = { hp: 1, atk: 0, def: 0, mdef: 0 };
+      const fake = { values: Object.assign({}, values), status: { hero: hero0, thisMap: { ratio: ratioNow } } };
+      try { new Function("core", eff)(fake); } catch (e) { continue; }
+      const fx = { hp: hero0.hp - 1, atk: hero0.atk, def: hero0.def, mdef: hero0.mdef };
+      const m = eff.match(/hero\.hp\s*\*\s*=\s*([0-9.]+)/);
+      if (m) fx.mulHp = Number(m[1]);
+      if (fx.hp || fx.atk || fx.def || fx.mdef || fx.mulHp) itemFx[id] = fx;
+    }
+  }
+
   return {
     name, W, H, N, cells, values, hero, table, nComp, comp, compCells, compItems, compBlockers, blockers, blockerAt, startComp,
     isBlocker, isFree, initial,
-    keyHp, gem,
+    keyHp, gem, itemFx,
     boss: opts.bossCell != null ? opts.bossCell : null,
     applyItems(state, compIdx) {
       for (const it of compItems[compIdx]) {
         const id = it.id;
+        if (id === "yellowKey") { state.ky++; continue; }
+        if (id === "blueKey") { state.kb++; continue; }
+        if (id === "redKey") { state.kr++; continue; }
+        if (id === "pickaxe") { state.pick++; continue; }
+        if (id === "bomb") { state.bomb++; continue; }
+        if (id === "centerFly") { state.fly++; continue; }
+        const fx = itemFx[id];
+        if (fx) {
+          state.hp += fx.hp || 0;
+          state.atk += fx.atk || 0;
+          state.def += fx.def || 0;
+          state.mdef = (state.mdef || 0) + (fx.mdef || 0);
+          if (fx.mulHp) state.hp = Math.round(state.hp * fx.mulHp);
+          continue;
+        }
         if (keyHp[id]) state.hp += keyHp[id];
         else if (id === "redGem") state.atk += gem.redGem;
         else if (id === "blueGem") state.def += gem.blueGem;
-        else if (id === "greenGem") state.mdef += gem.greenGem;
-        else if (id === "yellowKey") state.ky++;
-        else if (id === "blueKey") state.kb++;
-        else if (id === "redKey") state.kr++;
-        else if (id === "pickaxe") state.pick++;
-        else if (id === "bomb") state.bomb++;
-        else if (id === "centerFly") state.fly++;
+        else if (id === "greenGem") state.mdef = (state.mdef || 0) + gem.greenGem;
         else state.other = (state.other || 0) + 1;
       }
     },

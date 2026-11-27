@@ -25,18 +25,20 @@ const dump = await page.evaluate(() => {
         noPass: core.noPass(x, y),
           canBreak: !!(ev && ev.canBreak),
           canPass: !!(ev && ev.canPass),
-          canBreak: !!(ev && ev.canBreak),
-          canPass: !!(ev && ev.canPass),
         keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null,
         trigger: ev ? ev.trigger : null,
         enemyId: ev && (ev.cls === "enemys" || ev.cls === "enemy48") ? ev.id : null,
       });
     }
   }
+  const itemEffects = {};
+  for (const [iid, it] of Object.entries(core.material.items || {})) {
+    if (it && it.itemEffect) itemEffects[iid] = String(it.itemEffect);
+  }
   const ratio = core.status.thisMap ? core.status.thisMap.ratio : 1;
   const values = core.values || {};
   return {
-    floorId: fid, W, H, cells, ratio, values,
+    floorId: fid, W, H, cells, itemEffects, ratio, values,
     hero: { hp: core.status.hero.hp, atk: core.status.hero.atk, def: core.status.hero.def, mdef: core.status.hero.mdef || 0, loc: { x: core.getHeroLoc("x"), y: core.getHeroLoc("y") } },
     items: { keys: core.status.hero.items.keys, tools: core.status.hero.items.tools },
     startText: null,
