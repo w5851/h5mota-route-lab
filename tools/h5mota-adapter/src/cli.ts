@@ -12,6 +12,7 @@ import { extractWindowIrAndWrite } from "./windowIr.js";
 import { scanWindowBoundariesAndWrite } from "./windowScan.js";
 import { searchWindowAndWrite } from "./windowSearch.js";
 import { analyzeFloorTopologyAndWrite } from "./floorTopology.js";
+import { writeFloorResources } from "./floorResources.js";
 import { deriveClosureWindowsAndWrite, evaluateClosureWindowsAndWrite, expandRestrictedQueueAndWrite, rankClosureQueueAndWrite, restrictedBeamQueueAndWrite } from "./closureWindows.js";
 
 interface ConvertArgs {
@@ -130,6 +131,7 @@ interface FloorTopologyArgs {
   startY?: number;
   maxDepth?: number;
   maxMasks?: number;
+  prefixDepth?: number;
 }
 
 interface DeriveClosureWindowsArgs {
@@ -246,6 +248,14 @@ async function main(): Promise<void> {
   }
   if (command === "floor-topology") {
     await runFloorTopology(args);
+    return;
+  }
+  if (command === "floor-resources") {
+    const parsed = parseFloorTopologyArgs(args, command);
+    const { startX, startY } = parsed;
+    if (startX === undefined || startY === undefined) throw new Error("floor-resources requires --start-x and --start-y");
+    const r = await writeFloorResources({ ...parsed, startX, startY });
+    console.log(`resources ${r.source.towerId}/${r.source.floor}: ${r.coverage.masksAnalyzed} masks, exact through depth ${r.coverage.lastCompleteDepth}, ${r.coverage.stopReason} -> ${parsed.out}`);
     return;
   }
   if (command === "derive-closure-windows") {
@@ -667,7 +677,7 @@ function parseDeriveClosureWindowsArgs(args: string[]): DeriveClosureWindowsArgs
   return values as DeriveClosureWindowsArgs;
 }
 
-function parseFloorTopologyArgs(args: string[]): FloorTopologyArgs {
+function parseFloorTopologyArgs(args: string[], command = "floor-topology"): FloorTopologyArgs {
   const values: Partial<FloorTopologyArgs> = {};
   for (let i = 0; i < args.length; i += 1) {
     const key = args[i];
@@ -675,6 +685,8 @@ function parseFloorTopologyArgs(args: string[]): FloorTopologyArgs {
     if (!value) {
       throw new Error(`Missing value for ${key}`);
     }
+    if (command === "floor-resources" && ["--start-x", "--start-y", "--max-depth", "--max-masks", "--prefix-depth"].includes(key ?? "")
+      && !/^\d+$/.test(value)) throw new Error(`Invalid nonnegative integer for ${key}: ${value}`);
     if (key === "--project") {
       values.project = value;
     } else if (key === "--floor") {
@@ -689,6 +701,8 @@ function parseFloorTopologyArgs(args: string[]): FloorTopologyArgs {
       values.maxDepth = parseRequiredInt(value, key);
     } else if (key === "--max-masks") {
       values.maxMasks = parseRequiredInt(value, key);
+    } else if (key === "--prefix-depth" && command === "floor-resources") {
+      values.prefixDepth = parseRequiredInt(value, key);
     } else {
       throw new Error(`Unknown argument ${key}`);
     }
@@ -697,7 +711,7 @@ function parseFloorTopologyArgs(args: string[]): FloorTopologyArgs {
 
   if (!values.project || !values.floor || !values.out) {
     printUsage();
-    throw new Error("floor-topology requires --project, --floor, and --out");
+    throw new Error(command + " requires --project, --floor, and --out");
   }
   return values as FloorTopologyArgs;
 }
@@ -1140,6 +1154,7 @@ function printUsage(): void {
   console.error("  h5mota-adapter runtime-probe --url <runtime-url> --decoded-route <route.json> --end-action <idx> --out <probe.json> [--difficulty <hard>] [--seed <n>] [--timeout-ms <ms>] [--keep-open]");
   console.error("  h5mota-adapter runtime-trace --url <runtime-url> --decoded-route <route.json> --out <trace.json> [--start-action <idx>] [--end-action <idx>] [--checkpoint-in <checkpoint.json>] [--checkpoint-out <checkpoint.json>] [--difficulty <hard>] [--seed <n>] [--timeout-ms <ms>] [--include-flags] [--keep-open]");
   console.error("  h5mota-adapter floor-topology --project <raw-root> --floor <floorId> --out <report.json> [--start-x <n>] [--start-y <n>] [--max-depth <n>] [--max-masks <n>]");
+  console.error("  h5mota-adapter floor-resources --project <raw-root> --floor <floorId> --start-x <n> --start-y <n> --out <report.json> [--max-depth <n>] [--max-masks <n>] [--prefix-depth <n>]");
 }
 
 main().catch(error => {

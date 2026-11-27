@@ -11,6 +11,7 @@ Research notes capture reusable reasoning, engine semantics, and algorithm desig
 - `anonstory-engine-semantics-for-evaluator.md`: official-runtime semantics that the evaluator must respect.
 - `anonstory-route-algorithm-plan.md`: current route-search plan and evidence trail.
 - `pokemon-demo-route-search-analysis.md`: PokemonDemo route-search experiment notes.
+- [宝可梦塔：357 路线、上界与跨塔工具](pokemon-dsh-route-audit.md)：dsh 改进的复核、可重现实验和工具使用边界。
 - `route-optimization-discussion-notes.md`: public-safe route optimization discussion summary.
 
 ## Writing Rules

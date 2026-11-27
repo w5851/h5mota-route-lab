@@ -3,6 +3,7 @@
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 import { deserialize, serialize } from "node:v8";
 
@@ -119,6 +120,9 @@ function parseArgs(argv) {
   }
   if (!Number.isInteger(out.wildTailSolverThreshold) || out.wildTailSolverThreshold < 0) {
     throw new Error("--wild-tail-solver-threshold must be a non-negative integer");
+  }
+  if (out.wildTailSolverThreshold !== 0) {
+    throw new Error("--wild-tail-solver-threshold is retired because per-state tail searches duplicate global work; use 0");
   }
   if (!Number.isInteger(out.wildTailSolverMaxStates) || out.wildTailSolverMaxStates < 1) {
     throw new Error("--wild-tail-solver-max-states must be a positive integer");
@@ -412,6 +416,8 @@ function createSearch(project, save, damageOracle, options) {
   const wild = buildFloorModel(project, "WildArea");
   const finalTrial = buildFloorModel(project, "FinalTrial");
   const levelUps = project.data.firstData.levelUp ?? [];
+  const levelUpperEntries = levelUps.map(buildLevelUpperEntry);
+  const levelUpperCache = new Map();
   const battleCache = new Map();
   const potentialSkillIds = buildPotentialSkillIds();
   const potentialEquipIds = buildPotentialEquipIds();
@@ -424,7 +430,8 @@ function createSearch(project, save, damageOracle, options) {
   const damageRewardFrontierCache = new Map();
   const componentInfoCache = new Map();
   const wildExitDamageLowerCache = new Map();
-  const deferredFinalSeeds = [];
+  const deferredFinalSeedBuckets = new Map();
+  let deferredFinalSeedCount = 0;
   let processingFinalPhase = false;
 
   function initialState() {
@@ -469,7 +476,8 @@ function createSearch(project, save, damageOracle, options) {
 
   function traceAbstractRoute(abstractRoute, routeSource) {
     const blockers = traceBlockers();
-    deferredFinalSeeds.length = 0;
+    deferredFinalSeedBuckets.clear();
+    deferredFinalSeedCount = 0;
     processingFinalPhase = true;
     const startedAt = Date.now();
     const steps = [];
@@ -704,7 +712,8 @@ function createSearch(project, save, damageOracle, options) {
 
   function run() {
     const frontier = new PriorityQueue((left, right) => right.priority - left.priority || left.sequence - right.sequence);
-    deferredFinalSeeds.length = 0;
+    deferredFinalSeedBuckets.clear();
+    deferredFinalSeedCount = 0;
     processingFinalPhase = !options.segmented;
     const startedAt = Date.now();
     let lastCheckpointAt = startedAt;
@@ -732,6 +741,8 @@ function createSearch(project, save, damageOracle, options) {
       bestFinalReserve: null,
       bestFinalState: null,
       deferredFinalSeeds: 0,
+      deferredFinalSeedsRetained: 0,
+      maxDeferredFinalSeedsRetained: 0,
       finalSeedsQueued: 0,
       finalSeedsPruned: 0,
       finalSeedsShardSkipped: 0,
@@ -825,7 +836,7 @@ function createSearch(project, save, damageOracle, options) {
           !processingFinalPhase &&
           !finalExtraApplied &&
           options.finalExtraExpanded > 0 &&
-          deferredFinalSeeds.length > 0
+          deferredFinalSeedCount > 0
         ) {
           enqueueDeferredFinalSeeds();
           processingFinalPhase = true;
@@ -860,26 +871,13 @@ function createSearch(project, save, damageOracle, options) {
       blockers.maxFinalCleared = Math.max(blockers.maxFinalCleared, bitCountBigInt(state.maskFinal));
 
       if (best) {
-        const upperBound = scoreUpperBound(state, blockers, best.score);
-        if (upperBound <= best.score) {
+        const upperBound = queueItemUpperBound(item, blockers);
+        if (shouldPruneUpperBound(upperBound, best, bestActual)) {
           blockers.upperBoundPruned += 1;
           blockers.bestUpperBoundPruned = blockers.bestUpperBoundPruned == null
             ? upperBound
             : Math.max(blockers.bestUpperBoundPruned, upperBound);
           continue;
-        }
-      }
-
-      if (options.wildTailSolverThreshold > 0 && state.floorId === "WildArea") {
-        const wildRemaining = wild.enemies.length - bitCountBigInt(state.maskWild);
-        if (wildRemaining <= options.wildTailSolverThreshold) {
-          const tail = solveWildTailToFinalSeeds(state, blockers);
-          if (tail.completed) {
-            blockers.wildTailSolverCompleted += 1;
-            blockers.wildTailSolverFinalSeeds += tail.finalSeeds.length;
-            enqueueFinalSeedStates(tail.finalSeeds);
-            continue;
-          }
         }
       }
 
@@ -906,13 +904,13 @@ function createSearch(project, save, damageOracle, options) {
     return report;
 
     function shouldStartSegmentedFinalPhase() {
-      return options.segmented && !processingFinalPhase && frontier.length === 0 && deferredFinalSeeds.length > 0;
+      return options.segmented && !processingFinalPhase && frontier.length === 0 && deferredFinalSeedCount > 0;
     }
 
     function recordFinalResults(results) {
       for (const result of results) {
         if (!bestActual || result.score > bestActual.score) bestActual = result;
-        if (!best || result.score > best.score) best = result;
+        if (!best || result.score > best.score || (result.score === best.score && best.seeded)) best = result;
       }
     }
 
@@ -941,9 +939,10 @@ function createSearch(project, save, damageOracle, options) {
 
     function enqueueDeferredFinalSeeds() {
       processingFinalPhase = true;
-      const prunedSeeds = pruneDominatedStates(deferredFinalSeeds);
-      blockers.finalSeedsPruned += deferredFinalSeeds.length - prunedSeeds.length;
-      deferredFinalSeeds.length = 0;
+      const prunedSeeds = statesFromDominanceBuckets(deferredFinalSeedBuckets);
+      deferredFinalSeedBuckets.clear();
+      deferredFinalSeedCount = 0;
+      blockers.deferredFinalSeedsRetained = 0;
       for (const state of prunedSeeds) {
         if (options.shardCount > 1 && stableHash(exitShardKey(state)) % options.shardCount !== options.shardIndex) {
           blockers.finalSeedsShardSkipped += 1;
@@ -966,8 +965,8 @@ function createSearch(project, save, damageOracle, options) {
       if (options.queueCompactUpperBound && best) {
         compactInput = [];
         for (const item of frontier.items) {
-          const upperBound = scoreUpperBound(item.state, blockers, best.score);
-          if (upperBound <= best.score) {
+          const upperBound = queueItemUpperBound(item, blockers);
+          if (shouldPruneUpperBound(upperBound, best, bestActual)) {
             upperBoundRemoved += 1;
             blockers.queueCompactBestUpperBoundPruned = blockers.queueCompactBestUpperBoundPruned == null
               ? upperBound
@@ -992,8 +991,7 @@ function createSearch(project, save, damageOracle, options) {
       finalSeeds = handleFinalSeeds(finalSeeds);
       if (finalSeeds.length === 0) return;
       if (options.segmented && !processingFinalPhase) {
-        deferredFinalSeeds.push(...finalSeeds);
-        blockers.deferredFinalSeeds += finalSeeds.length;
+        deferFinalSeedStates(finalSeeds, blockers);
         return;
       }
       for (const state of finalSeeds) {
@@ -1011,9 +1009,10 @@ function createSearch(project, save, damageOracle, options) {
       }
       seenLabels += dominance.delta;
 
+      let upperBound = null;
       if (best) {
-        const upperBound = scoreUpperBound(state, blockers, best.score);
-        if (upperBound <= best.score) {
+        upperBound = scoreUpperBound(state, blockers, best.score);
+        if (shouldPruneUpperBound(upperBound, best, bestActual)) {
           blockers.upperBoundPruned += 1;
           blockers.enqueueUpperBoundPruned += 1;
           blockers.bestUpperBoundPruned = blockers.bestUpperBoundPruned == null
@@ -1035,10 +1034,17 @@ function createSearch(project, save, damageOracle, options) {
         return false;
       }
 
-      frontier.push({ state, priority: statePriority(state, options), sequence: sequence++ });
+      frontier.push({ state, priority: statePriority(state, options), sequence: sequence++, upperBound });
       generated += 1;
       blockers.maxQueueLength = Math.max(blockers.maxQueueLength, frontier.length);
       return true;
+    }
+
+    function queueItemUpperBound(item, blockersForBound) {
+      if (item.upperBound == null) {
+        item.upperBound = scoreUpperBound(item.state, blockersForBound, best.score);
+      }
+      return item.upperBound;
     }
 
     function maybeWriteCheckpoint(force, finalReport = null) {
@@ -1100,7 +1106,7 @@ function createSearch(project, save, damageOracle, options) {
           blockers: encodeBlockers(blockers),
           seen: encodeSeen(seen),
           frontierItems: frontier.items.map(encodeQueueItem),
-          deferredFinalSeeds: deferredFinalSeeds.map(encodeState)
+          deferredFinalSeeds: statesFromDominanceBuckets(deferredFinalSeedBuckets).map(encodeState)
         }
       };
       writeBinaryChunksAtomicSync(options.resumeStateOut, serialize(resumeState));
@@ -1123,7 +1129,14 @@ function createSearch(project, save, damageOracle, options) {
       seen.clear();
       for (const [key, labels] of resumeState.run.seen) seen.set(key, labels);
       frontier.rebuild(resumeState.run.frontierItems.map(decodeQueueItem));
-      deferredFinalSeeds.push(...resumeState.run.deferredFinalSeeds.map(decodeState));
+      deferredFinalSeedBuckets.clear();
+      deferredFinalSeedCount = 0;
+      for (const state of (resumeState.run.deferredFinalSeeds ?? []).map(decodeState)) {
+        const dominance = updateStateDominanceBuckets(deferredFinalSeedBuckets, state);
+        deferredFinalSeedCount += dominance.delta;
+      }
+      blockers.deferredFinalSeedsRetained = deferredFinalSeedCount;
+      blockers.maxDeferredFinalSeedsRetained = Math.max(blockers.maxDeferredFinalSeedsRetained ?? 0, deferredFinalSeedCount);
       lastCheckpointExpanded = expanded;
       lastResumeStateExpanded = expanded;
     }
@@ -1175,8 +1188,7 @@ function createSearch(project, save, damageOracle, options) {
           "battle rewards with coin/LuckyEgg equipment",
           "level-up setValue/core.getItem effects used by this demo",
           "free item pickup",
-          "candy use as explicit branch actions",
-          "non-potion shop purchases as explicit branch actions",
+          "candy use and non-potion shop purchases in an exact local preparation closure",
           "shop sell-on-demand for purchases/healing and final-boss non-protected equipment liquidation",
           "non-dominated survival healing branches with lifeWand/SuperPotion/MaxPotion",
           "5F side-boss door and final score event",
@@ -1243,6 +1255,10 @@ function createSearch(project, save, damageOracle, options) {
           maxDamageRewardFrontierWidth: blockers.maxDamageRewardFrontierWidth,
           componentInfoCacheHits: blockers.componentInfoCacheHits,
           componentInfoCacheMisses: blockers.componentInfoCacheMisses,
+          preparationClosureCalls: blockers.preparationClosureCalls,
+          preparationClosureStates: blockers.preparationClosureStates,
+          preparationClosureRetained: blockers.preparationClosureRetained,
+          maxPreparationClosureWidth: blockers.maxPreparationClosureWidth,
           finalSolverCalls: blockers.finalSolverCalls,
           finalSolverStates: blockers.finalSolverStates,
           finalSolverPrepStates: blockers.finalSolverPrepStates,
@@ -1277,6 +1293,8 @@ function createSearch(project, save, damageOracle, options) {
           bestFinalReserve: blockers.bestFinalReserve,
           bestFinalState: blockers.bestFinalState,
           deferredFinalSeeds: blockers.deferredFinalSeeds,
+          deferredFinalSeedsRetained: blockers.deferredFinalSeedsRetained,
+          maxDeferredFinalSeedsRetained: blockers.maxDeferredFinalSeedsRetained,
           finalSeedsQueued: blockers.finalSeedsQueued,
           finalSeedsPruned: blockers.finalSeedsPruned,
           finalSeedsShardSkipped: blockers.finalSeedsShardSkipped,
@@ -1294,88 +1312,25 @@ function createSearch(project, save, damageOracle, options) {
     }
   }
 
-  function solveWildTailToFinalSeeds(seed, blockers) {
-    blockers.wildTailSolverCalls += 1;
-    const stack = [cloneState(seed)];
-    const seen = new Map();
-    const finalSeedBuckets = new Map();
-    let visited = 0;
-    while (stack.length > 0) {
-      if (visited >= options.wildTailSolverMaxStates) {
-        blockers.wildTailSolverCapped += 1;
-        return { completed: false, finalSeeds: [] };
-      }
-      const state = stack.pop();
-      visited += 1;
-      blockers.wildTailSolverStates += 1;
-      const dominance = updateDominanceLabels(seen, state);
-      if (!dominance.kept) continue;
-      const expanded = expandWildTailState(state, blockers);
-      for (const finalSeed of expanded.finalSeeds) {
-        addStateToDominanceBuckets(finalSeedBuckets, finalSeed);
-      }
-      stack.push(...expanded.wildStates);
+  function deferFinalSeedStates(states, blockers) {
+    blockers.deferredFinalSeeds += states.length;
+    for (const state of states) {
+      const dominance = updateStateDominanceBuckets(deferredFinalSeedBuckets, state);
+      deferredFinalSeedCount += dominance.delta;
+      blockers.finalSeedsPruned += 1 - dominance.delta;
     }
-    return { completed: true, finalSeeds: statesFromDominanceBuckets(finalSeedBuckets) };
+    blockers.deferredFinalSeedsRetained = deferredFinalSeedCount;
+    blockers.maxDeferredFinalSeedsRetained = Math.max(blockers.maxDeferredFinalSeedsRetained, deferredFinalSeedCount);
   }
 
-  function expandWildTailState(state, blockers) {
-    const wildStates = [];
-    const finalSeeds = [];
-
-    for (const candy of ["RareCandy", "ExpCandyXS", "ExpCandyS"]) {
-      if (state[candy] > 0) {
-        const next = cloneState(state);
-        next[candy] -= 1;
-        next.route.push(`use:${candy}`);
-        for (const branch of useCandyBranches(next, candy)) {
-          wildStates.push(...normalizeBranches(branch));
-        }
-      }
-    }
-
-    if (isShopUsable(state)) {
-      for (const buy of SHOP_NON_POTION) {
-        wildStates.push(...shopBuyBranches(state, buy));
-      }
-    }
-
-    const info = cachedComponentInfo(wild, state.maskWild, state.itemMaskWild, state.x, state.y, state.finalDoor, blockers);
-    if (info.changeFloorReachable) {
-      const next = cloneState(state);
-      next.floorId = "FinalTrial";
-      next.x = 0;
-      next.y = 12;
-      next.route.push("changeFloor:FinalTrial");
-      finalSeeds.push(...normalizeBranches(next));
-    }
-    for (const enemyIndex of info.frontierEnemies) {
-      addFightBranches(wildStates, state, wild, enemyIndex, info.frontierApproaches.get(enemyIndex) ?? [], blockers);
-    }
-
-    return { wildStates, finalSeeds };
-  }
-
-  function expandState(state, blockers, finalSeedHandler = null) {
+  function expandState(state, blockers, finalSeedHandler = null, preparedStates = null) {
     const result = [];
+    const states = preparedStates ?? preparationClosure(state, blockers);
+    for (const prepared of states) expandPreparedState(result, prepared, blockers, finalSeedHandler);
+    return result;
+  }
 
-    for (const candy of ["RareCandy", "ExpCandyXS", "ExpCandyS"]) {
-      if (state[candy] > 0) {
-        const next = cloneState(state);
-        next[candy] -= 1;
-        next.route.push(`use:${candy}`);
-        for (const branch of useCandyBranches(next, candy)) {
-          result.push(...normalizeBranches(branch));
-        }
-      }
-    }
-
-    if (isShopUsable(state)) {
-      for (const buy of SHOP_NON_POTION) {
-        result.push(...shopBuyBranches(state, buy));
-      }
-    }
-
+  function expandPreparedState(result, state, blockers, finalSeedHandler) {
     if (state.floorId === "WildArea") {
       const info = cachedComponentInfo(wild, state.maskWild, state.itemMaskWild, state.x, state.y, state.finalDoor, blockers);
       if (info.changeFloorReachable) {
@@ -1388,8 +1343,7 @@ function createSearch(project, save, damageOracle, options) {
           ? finalSeedHandler(normalizeBranches(next))
           : normalizeBranches(next);
         if (options.segmented && !processingFinalPhase) {
-          deferredFinalSeeds.push(...finalSeeds);
-          blockers.deferredFinalSeeds += finalSeeds.length;
+          deferFinalSeedStates(finalSeeds, blockers);
         } else {
           result.push(...finalSeeds);
         }
@@ -1400,11 +1354,14 @@ function createSearch(project, save, damageOracle, options) {
     } else if (state.floorId === "FinalTrial") {
       const info = cachedComponentInfo(finalTrial, state.maskFinal, state.itemMaskFinal, state.x, state.y, state.finalDoor, blockers);
       for (const enemyIndex of info.frontierEnemies) {
+        if (isFinalBoss(finalTrial.enemies[enemyIndex])) continue;
         addFightBranches(result, state, finalTrial, enemyIndex, info.frontierApproaches.get(enemyIndex) ?? [], blockers);
       }
     }
+  }
 
-    return result;
+  function isFinalBoss(enemy) {
+    return enemy?.x === 6 && enemy?.y === 2;
   }
 
   function addFightBranches(target, state, model, enemyIndex, approaches, blockers) {
@@ -1533,7 +1490,7 @@ function createSearch(project, save, damageOracle, options) {
       const current = stack.pop();
       visited += 1;
       blockers.finalSolverStates += 1;
-      for (const state of finalPrepClosure(current, blockers)) {
+      for (const state of preparationClosure(current, blockers, true)) {
         const dominance = updateDominanceLabels(seen, state);
         if (!dominance.kept) continue;
         const finals = tryFinish(state, blockers);
@@ -1552,16 +1509,16 @@ function createSearch(project, save, damageOracle, options) {
     return { results, completed };
   }
 
-  function finalPrepClosure(seed, blockers) {
-    const kept = [];
+  function preparationClosure(seed, blockers, finalSolver = false) {
+    blockers.preparationClosureCalls += 1;
     const stack = [cloneState(seed)];
-    const seen = new Map();
+    const buckets = new Map();
     while (stack.length > 0) {
       const state = stack.pop();
-      const dominance = updateDominanceLabels(seen, state);
+      const dominance = updateStateDominanceBuckets(buckets, state);
       if (!dominance.kept) continue;
-      kept.push(state);
-      blockers.finalSolverPrepStates += 1;
+      blockers.preparationClosureStates += 1;
+      if (finalSolver) blockers.finalSolverPrepStates += 1;
 
       for (const candy of ["RareCandy", "ExpCandyXS", "ExpCandyS"]) {
         if (state[candy] <= 0) continue;
@@ -1578,7 +1535,10 @@ function createSearch(project, save, damageOracle, options) {
         stack.push(...shopBuyBranches(state, buy));
       }
     }
-    return pruneDominatedStates(kept);
+    const kept = statesFromDominanceBuckets(buckets);
+    blockers.preparationClosureRetained += kept.length;
+    blockers.maxPreparationClosureWidth = Math.max(blockers.maxPreparationClosureWidth, kept.length);
+    return kept;
   }
 
   function shopBuyBranches(state, buy) {
@@ -2693,45 +2653,39 @@ function createSearch(project, save, damageOracle, options) {
   }
 
   function possibleLevelGainsUpper(state, extraExp, rareCandy) {
+    const totalExp2 = Math.round((state.exp + extraExp) * 2);
+    const cacheKey = `${state.lv}|${totalExp2}|${rareCandy}|${state.type2 ?? ""}`;
+    const cached = levelUpperCache.get(cacheKey);
+    if (cached) return cached;
+
     let lv = state.lv;
-    let exp = state.exp + extraExp;
+    let exp = totalExp2 / 2;
     let hpGain = 0;
     let hpMaxGain = 0;
     const stats = { hpmax: 0, atk: 0, def: 0, mdef: 0, mana: 0 };
     const type2Options = new Set([state.type2 ?? ""]);
     while (lv < levelUps.length) {
-      const entry = levelUps[lv];
+      const entry = levelUpperEntries[lv];
       if (!entry) break;
-      const need = Number(entry.need ?? 0);
-      if (exp < need) {
+      if (exp < entry.need) {
         if (rareCandy <= 0) break;
         rareCandy -= 1;
-        exp = need;
+        exp = entry.need;
       }
       lv += 1;
-      if (entry.clear) exp -= need;
-      for (const action of entry.action ?? []) {
-        if (action?.type === "function" && typeof action.function === "string") {
-          const type2 = /core\.status\.hero\.type2\s*=\s*["']([^"']+)["']/.exec(action.function);
-          if (type2) type2Options.add(type2[1]);
-          continue;
-        }
-        if (action?.type !== "setValue" || action.operator !== "+=") continue;
-        const value = Number(action.value ?? 0);
-        if (!Number.isFinite(value) || value <= 0) continue;
-        const field = typeof action.name === "string" && action.name.startsWith("status:")
-          ? action.name.slice("status:".length)
-          : null;
-        if (field === "hp") hpGain += value;
-        else if (field === "hpmax") {
-          hpMaxGain += value;
-          stats.hpmax += value;
-        } else if (field && field in stats) {
-          stats[field] += value;
-        }
-      }
+      if (entry.clear) exp -= entry.need;
+      hpGain += entry.hp;
+      hpMaxGain += entry.hpmax;
+      stats.hpmax += entry.hpmax;
+      stats.atk += entry.atk;
+      stats.def += entry.def;
+      stats.mdef += entry.mdef;
+      stats.mana += entry.mana;
+      for (const type2 of entry.type2) type2Options.add(type2);
     }
-    return { hpScoreGain: hpGain + hpMaxGain, stats, type2Options: [...type2Options] };
+    const result = { hpScoreGain: hpGain + hpMaxGain, stats, type2Options: [...type2Options] };
+    levelUpperCache.set(cacheKey, result);
+    return result;
   }
 
   function buildPotentialSkillIds() {
@@ -2785,6 +2739,36 @@ function createSearch(project, save, damageOracle, options) {
   }
 
   return { run, traceAbstractRoute };
+}
+
+function buildLevelUpperEntry(entry) {
+  if (!entry) return null;
+  const result = {
+    need: Number(entry.need ?? 0),
+    clear: Boolean(entry.clear),
+    hp: 0,
+    hpmax: 0,
+    atk: 0,
+    def: 0,
+    mdef: 0,
+    mana: 0,
+    type2: []
+  };
+  for (const action of entry.action ?? []) {
+    if (action?.type === "function" && typeof action.function === "string") {
+      const type2 = /core\.status\.hero\.type2\s*=\s*["']([^"']+)["']/.exec(action.function);
+      if (type2) result.type2.push(type2[1]);
+      continue;
+    }
+    if (action?.type !== "setValue" || action.operator !== "+=") continue;
+    const value = Number(action.value ?? 0);
+    if (!Number.isFinite(value) || value <= 0) continue;
+    const field = typeof action.name === "string" && action.name.startsWith("status:")
+      ? action.name.slice("status:".length)
+      : null;
+    if (field && field in result) result[field] += value;
+  }
+  return result;
 }
 
 function consumeRouteSegment(targetRoute, cursor, segment) {
@@ -3246,6 +3230,7 @@ function encodeQueueItem(item) {
   return {
     priority: item.priority,
     sequence: item.sequence,
+    upperBound: item.upperBound ?? null,
     state: encodeState(item.state)
   };
 }
@@ -3254,6 +3239,7 @@ function decodeQueueItem(item) {
   return {
     priority: item.priority,
     sequence: item.sequence,
+    upperBound: item.upperBound ?? null,
     state: decodeState(item.state)
   };
 }
@@ -3418,24 +3404,27 @@ function bestPotionScoreFromMoney(money) {
   return bestPotionPurchasePlan(money).score;
 }
 
+const BEST_POTION_PURCHASE_PLANS = [
+  { score: 0, cost: 0, lifeWand: 0, SuperPotion: 0 }
+];
+
 function bestPotionPurchasePlan(money) {
   const limit = Math.max(0, Math.floor(money));
-  const dp = Array.from({ length: limit + 1 }, () => ({ score: 0, cost: 0, lifeWand: 0, SuperPotion: 0 }));
-  for (let amount = 1; amount < dp.length; amount += 1) {
-    let best = dp[amount - 1];
+  for (let amount = BEST_POTION_PURCHASE_PLANS.length; amount <= limit; amount += 1) {
+    let best = BEST_POTION_PURCHASE_PLANS[amount - 1];
     if (amount >= 20) {
-      const old = dp[amount - 20];
+      const old = BEST_POTION_PURCHASE_PLANS[amount - 20];
       const candidate = { score: old.score + 20, cost: old.cost + 20, lifeWand: old.lifeWand + 1, SuperPotion: old.SuperPotion };
       if (isBetterPotionPlan(candidate, best)) best = candidate;
     }
     if (amount >= 45) {
-      const old = dp[amount - 45];
+      const old = BEST_POTION_PURCHASE_PLANS[amount - 45];
       const candidate = { score: old.score + 50, cost: old.cost + 45, lifeWand: old.lifeWand, SuperPotion: old.SuperPotion + 1 };
       if (isBetterPotionPlan(candidate, best)) best = candidate;
     }
-    dp[amount] = best;
+    BEST_POTION_PURCHASE_PLANS[amount] = best;
   }
-  return dp[limit] ?? { score: 0, cost: 0, lifeWand: 0, SuperPotion: 0 };
+  return BEST_POTION_PURCHASE_PLANS[limit];
 }
 
 function isBetterPotionPlan(left, right) {
@@ -3446,6 +3435,12 @@ function isBetterPotionPlan(left, right) {
 
 function resourceValue(state) {
   return state.hp + state.lifeWand * 20 + state.SuperPotion * 50 + state.MaxPotion * 100 + bestPotionScoreFromMoney(state.money);
+}
+
+function shouldPruneUpperBound(upperBound, best, bestActual) {
+  if (!best) return false;
+  const hasMaterializedBest = !best.seeded || (bestActual != null && bestActual.score >= best.score);
+  return hasMaterializedBest ? upperBound <= best.score : upperBound < best.score;
 }
 
 function updateDominanceLabels(seen, state) {
@@ -3482,22 +3477,30 @@ function pruneDominatedStates(states) {
 }
 
 function addStateToDominanceBuckets(buckets, state) {
+  return updateStateDominanceBuckets(buckets, state).kept;
+}
+
+function updateStateDominanceBuckets(buckets, state) {
   const key = dominanceKey(state);
   const label = dominanceLabel(state);
   let entries = buckets.get(key);
   if (!entries) {
-    entries = [];
-    buckets.set(key, entries);
+    buckets.set(key, [{ label, state }]);
+    return { kept: true, delta: 1 };
   }
-  if (entries.some(entry => dominatesLabel(entry.label, label))) return false;
+  if (entries.some(entry => dominatesLabel(entry.label, label))) return { kept: false, delta: 0 };
   let write = 0;
+  let removed = 0;
   for (let read = 0; read < entries.length; read += 1) {
-    if (dominatesLabel(label, entries[read].label)) continue;
+    if (dominatesLabel(label, entries[read].label)) {
+      removed += 1;
+      continue;
+    }
     entries[write++] = entries[read];
   }
   entries.length = write;
   entries.push({ label, state });
-  return true;
+  return { kept: true, delta: 1 - removed };
 }
 
 function statesFromDominanceBuckets(buckets) {
@@ -3716,7 +3719,18 @@ function stableHash(text) {
   return hash >>> 0;
 }
 
-main().catch(error => {
-  console.error(error instanceof Error ? error.stack ?? error.message : String(error));
-  process.exitCode = 1;
-});
+const isMainModule = process.argv[1] != null && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isMainModule) {
+  main().catch(error => {
+    console.error(error instanceof Error ? error.stack ?? error.message : String(error));
+    process.exitCode = 1;
+  });
+}
+
+export {
+  bestPotionPurchasePlan,
+  shouldPruneUpperBound,
+  statesFromDominanceBuckets,
+  updateStateDominanceBuckets
+};

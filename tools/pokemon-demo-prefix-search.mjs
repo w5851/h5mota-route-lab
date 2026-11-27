@@ -648,7 +648,7 @@ function runPrefixSearch(project, damageOracle, options) {
     let money = enemy?.money ?? 0;
     let exp = enemy?.exp ?? 0;
     if (equip === "coin") money *= 2;
-    if (equip === "LuckyEgg") exp *= 1.5;
+    if (equip === "LuckyEgg") exp = Math.floor(exp * 1.5);
     return { money, exp };
   }
 

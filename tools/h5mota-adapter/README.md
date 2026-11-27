@@ -9,6 +9,20 @@ The first target is not arbitrary site automation. It is a narrow converter:
 3. Emit route-lab IR JSON.
 4. Optionally call the original runtime for route replay verification.
 
+## Single-floor resource analysis
+
+Build with `npm run build` in this package. From the repository root:
+
+```powershell
+node tools/h5mota-adapter/dist/cli.js floor-resources --project examples/h5mota/PokemonDemo/runtime/mota-js --floor WildArea --start-x 0 --start-y 0 --max-depth 6 --prefix-depth 6 --out target/dsh-route-audit/wildarea-resources.json
+node tools/h5mota-adapter/dist/cli.js floor-resources --project examples/h5mota/AnonStory/raw --floor MT0 --start-x 6 --start-y 11 --max-depth 15 --out target/dsh-route-audit/anonstory-mt0-resources.json
+node --test tools/h5mota-adapter/test/floorResources.test.mjs
+```
+
+Supply an actual entrance coordinate for the scenario. For each item tile and each physical exit/shop, the report gives the minimum number of battles and one witness (indices into `enemies`). These are exact for the stated static map even if mask enumeration is capped. In complete kill-count layers, it reports maximum base XP, maximum base gold and the maximum simultaneously reachable copies of each item type. These separate maxima need not occur together. `--prefix-depth K` optionally exports all outgoing fights, accessible shops and item counts at each fully analyzed mask before kill K. Check `coverage.lastCompleteDepth >= K-1` before using that graph. The default mask budget is 50,000 cumulative masks; partial layers are not reported.
+
+The model uses four-way movement and permanently removable enemies. Items are walkable, unknown tiles and doors are closed, and an exit/shop can be approached but not crossed. A conditional shop is a static interaction hint. Keys, dynamic events, equipment bonuses, survival, quick shops and returning from other floors need tower-specific rules. This output alone is not an upper bound on a game with extra ways to reach cells. See the [two-tower audit](../../docs/research/pokemon-dsh-route-audit.md).
+
 ## V1 CLI
 
 ```powershell

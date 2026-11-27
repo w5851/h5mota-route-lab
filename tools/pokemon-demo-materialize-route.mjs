@@ -577,7 +577,8 @@ function applyBattleRewards(state, actions, enemyId, equipId, abstractIndex, fut
   let money = enemy.money ?? 0;
   let exp = enemy.exp ?? 0;
   if (equipId === "coin") money *= 2;
-  if (equipId === "LuckyEgg") exp *= 1.5;
+  // The tower floors hero.exp in updateStatusBar after every battle.
+  if (equipId === "LuckyEgg") exp = Math.floor(exp * 1.5);
   state.money += money;
   state.exp += exp;
   applyLevelUps(state, actions, abstractIndex, futureSkillUses);

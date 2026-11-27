@@ -17,3 +17,10 @@ tools/*remote*.ps1
 *.log
 /.idea/
 /.vscode/
+
+# h5mota-generalize 生成物（体积大，可用脚本重新生成）
+tools/h5mota-generalize/towers.json
+tools/h5mota-generalize/towers/
+tools/h5mota-generalize/dmg_*.json
+tools/h5mota-generalize/cand_*.json
+tools/h5mota-generalize/dd_*.json

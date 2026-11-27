@@ -20,6 +20,8 @@ interface H5MotaMapEntry {
 
 interface H5MotaNamedEntry {
   name?: string;
+  money?: number;
+  exp?: number;
 }
 
 interface H5MotaFloor {
@@ -150,6 +152,13 @@ export interface FloorTopologyReport {
 type TileKind = "empty" | "enemy" | "item" | "passable" | "blocked";
 
 const ENEMY_CLASSES = new Set(["enemys", "enemy48"]);
+
+export function staticTileKind(tile: number, entry?: H5MotaMapEntry): TileKind {
+  if (tile === 0) return "empty";
+  if (ENEMY_CLASSES.has(entry?.cls ?? "")) return "enemy";
+  if (entry?.cls === "items") return "item";
+  return entry?.noPass === false || entry?.canPass === true ? "passable" : "blocked";
+}
 
 export async function analyzeFloorTopologyAndWrite(options: FloorTopologyOptions): Promise<FloorTopologyReport> {
   const report = await analyzeFloorTopology(options);
@@ -355,9 +364,9 @@ function buildFloorModel(project: ProjectData, floor: H5MotaFloor, width: number
       const cell = cellIndex(width, x, y);
       const tile = floor.map[y]?.[x] ?? 0;
       const entry = project.maps[String(tile)];
-      if (tile === 0) {
-        kinds[cell] = "empty";
-      } else if (entry && ENEMY_CLASSES.has(entry.cls ?? "")) {
+      const kind = staticTileKind(tile, entry);
+      kinds[cell] = kind;
+      if (kind === "enemy" && entry) {
         if (enemies.length >= 32) {
           throw new Error(`floor-topology supports at most 32 enemies per floor; ${floor.floorId} has more`);
         }
@@ -374,8 +383,7 @@ function buildFloorModel(project: ProjectData, floor: H5MotaFloor, width: number
         const name = project.enemys[enemy.id]?.name;
         if (name !== undefined) enemy.name = name;
         enemies.push(enemy);
-        kinds[cell] = "enemy";
-      } else if (entry?.cls === "items") {
+      } else if (kind === "item" && entry) {
         const itemIndex = items.length;
         itemIndexByCell[cell] = itemIndex;
         const item: ItemSummary = {
@@ -387,11 +395,6 @@ function buildFloorModel(project: ProjectData, floor: H5MotaFloor, width: number
         const name = project.items[item.id]?.name;
         if (name !== undefined) item.name = name;
         items.push(item);
-        kinds[cell] = "item";
-      } else if (entry?.noPass === false || entry?.canPass === true) {
-        kinds[cell] = "passable";
-      } else {
-        kinds[cell] = "blocked";
       }
 
       const event = floor.events?.[`${x},${y}`];
@@ -532,7 +535,7 @@ function addShopIds(target: Map<number, Set<string>>, cell: number, shopIds: str
   for (const shopId of shopIds) set.add(shopId);
 }
 
-function collectOpenShopIds(value: unknown): string[] {
+export function collectOpenShopIds(value: unknown): string[] {
   const ids: string[] = [];
   collectOpenShopIdsInto(value, ids);
   return [...new Set(ids)].sort();
@@ -590,6 +593,19 @@ async function loadProject(root: string): Promise<ProjectData> {
     floors[floorId] = await loadFloor(join(projectDir, "floors", `${floorId}.js`), floorId);
   }
   return { data, maps, enemys, items, floors };
+}
+
+// The resource analysis needs only its selected floor, including on multi-hundred-floor towers.
+export async function loadStaticFloor(root: string, floorId: string) {
+  const dir = await resolveProjectDir(root);
+  const data = await loadVarAssignment<H5MotaData>(join(dir, "data.js"), "data_");
+  if (!data.main.floorIds.includes(floorId)) throw new Error(`Unknown floor: ${floorId}`);
+  const [floor, maps, enemys] = await Promise.all([
+    loadFloor(join(dir, "floors", `${floorId}.js`), floorId),
+    loadVarAssignment<ProjectData["maps"]>(join(dir, "maps.js"), "maps_"),
+    loadVarAssignment<ProjectData["enemys"]>(join(dir, "enemys.js"), "enemys_")
+  ]);
+  return { towerId: data.firstData.name ?? "unknown", floor, maps, enemys };
 }
 
 async function resolveProjectDir(root: string): Promise<string> {
