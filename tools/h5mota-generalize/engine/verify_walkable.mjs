@@ -10,6 +10,8 @@ const W = model.W, H = model.H;
 const browser = await launch();
 const { page } = await openTower(browser, name, { log: (s) => console.log(s) });
 await startGame(page, { log: (s) => console.log(s) });
+const floorId = await page.evaluate(() => core.status.floorId);
+if (!floorId) { console.log("!! 游戏没进入楼层，拒绝写 walk 文件"); await browser.close(); process.exit(2); }
 const eng = await page.evaluate(({ W, H }) => {
   const out = [];
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {

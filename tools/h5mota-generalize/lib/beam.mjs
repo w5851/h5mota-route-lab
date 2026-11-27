@@ -2,6 +2,7 @@
 // 直白地说：A* 在这种"选哪把钥匙/镐开门"的组合上会被宽度淹没，
 // 用价值密度引导的束搜索更容易先拿到一条完整可行路线，再局部改进。
 import { buildModel } from "./model.mjs";
+import { makeGatePrune } from "./prune.mjs";
 
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
@@ -9,6 +10,8 @@ export function beamRoute(model, opts = {}) {
   const { bossCell, width = 20000, maxDepth = 80, log = () => {}, deadlineMs = 600000, valueWeight = 0.6 } = opts;
   const t0 = Date.now();
   const bossBi = model.blockerAt.get(bossCell);
+  const gateOn = process.env.GATE_PRUNE !== "0";
+  const prunedByGate = gateOn ? makeGatePrune(model, bossCell) : () => false;
   if (bossBi == null) throw new Error("boss not a blocker");
 
   // 每个 blocker 的"潜在价值"：它能直接打开的块里道具估值
@@ -128,6 +131,7 @@ export function beamRoute(model, opts = {}) {
         for (const c of fresh) { ns.compMask |= 1n << BigInt(c); model.applyItems(ns, c); }
         ns.depth = st.depth + 1; ns.parent = st; ns.via = bi;
         if (ns.hp <= 0) continue;
+        if (prunedByGate(ns)) continue;
         ns.score = scoreOf(ns);
         nextAll.push(ns);
       }

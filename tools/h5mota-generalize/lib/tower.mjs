@@ -84,6 +84,11 @@ export function loadTower(name) {
       if (cls === "items") type = "item";
       else if (cls === "enemys" || cls === "enemy48") type = "enemy";
       else if (d.doorInfo) type = "door";
+      else if (/^(lava|poison)/i.test(id) || /lava|poison|swamp/i.test(id)) {
+        // 岩浆/毒沼：踩上去会掉血（引擎里 core.values.lavaDamage / poisonDamage）。
+        // 模型里先当"实心"处理——绕开它，保证回放数值一致；真需要踩过去再单独建模。
+        type = d.canPass === true ? "hazard" : "hazard";
+      }
       else if (d.canPass === true) type = "floor";
       else if (d.canBreak === true) type = "wall";
       else if (!id) type = "floor";

@@ -43,8 +43,18 @@ export async function startGame(page, { maxPresses = 30, log = () => {} } = {}) 
   await page.waitForTimeout(2000);
   let st = await getState(page);
   for (let i = 0; i < maxPresses && !st.floorId; i++) {
+    // 有些塔开场是 choices（选项）事件：Enter 选不中时用方向键换个选项再 Enter
+    if (i % 3 === 2) {
+      await page.keyboard.press("ArrowDown");
+      await page.waitForTimeout(120);
+    }
     await page.keyboard.press("Enter");
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(280);
+    // 选项界面有时要点画面/按空格确认
+    if (i % 5 === 4) {
+      await page.keyboard.press("Space");
+      await page.waitForTimeout(150);
+    }
     st = await getState(page);
   }
   if (st.floorId) {

@@ -2,6 +2,7 @@
 // 关键点：门/墙与怪物/其它门可以直接相邻（例如「门(3,1) 旁边就是守卫怪(3,2)」），
 // 所以 blocker 与 blocker 的链式相邻必须建模，否则模型会误判成不可达。
 // 代价 = 掉血；启发式 = 忽略钥匙/镐的最乐观到 boss 掉血（不算无敌怪）
+import { makeGatePrune } from "./prune.mjs";
 class Heap {
   constructor() { this.a = []; }
   push(x) {
@@ -28,6 +29,13 @@ class Heap {
 }
 
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+function makeKeyFn(simple) {
+  const keyOf = simple
+    ? (s) => `${s.compMask}|${s.ky},${s.kb},${s.kr},${s.pick},${s.bomb}`
+    : (s) => `${s.compMask}|${s.blkMask}|${s.ky},${s.kb},${s.kr},${s.pick},${s.bomb}`;
+  return { keyOf };
+}
 
 export function makeHeuristic(model) {
   const { N, W, H, cells } = model;
@@ -71,6 +79,8 @@ export function astarRoute(model, opts = {}) {
   const { bossCell, maxPops = 2_000_000, deadlineMs = 600_000, log = () => {} } = opts;
   const t0 = Date.now();
   const distToBoss = makeHeuristic(model);
+  const gateOn = process.env.GATE_PRUNE !== "0";
+  const prunedByGate = gateOn ? makeGatePrune(model, bossCell) : () => false;
   const bossBi = model.blockerAt.get(bossCell);
   if (bossBi == null) throw new Error("boss cell not a blocker");
 
@@ -88,7 +98,9 @@ export function astarRoute(model, opts = {}) {
   const potionStart = start.hp - model.hero.hp;
 
   const seen = new Map();
-  const keyOf = (s) => `${s.compMask}|${s.blkMask}|${s.ky},${s.kb},${s.kr},${s.pick},${s.bomb}`;
+  // KEY_SIMPLE=1 时 key 里不含 blkMask（连通块少的塔会把状态数从百万级压到几万级；
+  // 代价是有极小概率把"只开过链路、没进新块"的状态误判成重复，回放会兜底抓出来）
+  const { keyOf } = makeKeyFn(!!process.env.KEY_SIMPLE);
 
   const heap = new Heap();
   const states = [start];
@@ -149,6 +161,7 @@ export function astarRoute(model, opts = {}) {
 
       const push = (ns) => {
         if (ns.hp <= 0) return;
+        if (prunedByGate(ns)) return;
         ns.blkMask |= 1n << BigInt(bi);
         for (const c of freshComps) { ns.compMask |= 1n << BigInt(c); model.applyItems(ns, c); }
         ns.depth = st.depth + 1;

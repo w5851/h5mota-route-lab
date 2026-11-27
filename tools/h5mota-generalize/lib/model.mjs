@@ -36,6 +36,25 @@ export function buildModel(name, opts = {}) {
   const W = t.W, H = t.H;
   const N = W * H;
   const cells = t.cells;
+
+  // 引擎实测可走性覆盖（engine/verify_walkable.mjs 生成 walk_<塔名>.json）。
+  // 只修正"非门/非怪"的格子，避免把门和怪判成地板。
+  const walkFile = path.join(process.env.H5MOTA_WORK || ".", `walk_${name}.json`);
+  if (opts.useEngineWalk !== false && fs.existsSync(walkFile)) {
+    try {
+      const { eng } = JSON.parse(fs.readFileSync(walkFile, "utf8"));
+      // 校验：必须是完整网格，且至少有一格 noPass（否则是"游戏没开起来"时录的空图）
+      if (!Array.isArray(eng) || eng.length !== N || !eng.some((e) => e.noPass)) throw new Error("bad walk file");
+      for (const e of eng || []) {
+        const c = cells[e.y * W + e.x];
+        if (!c) continue;
+        if (c.type === "door" || c.type === "enemy") continue;
+        if (!e.noPass && c.type !== "item" && c.type !== "floor" && c.type !== "special" && c.type !== "hazard") c.type = "floor";
+        else if (e.noPass && (c.type === "floor" || c.type === "special")) c.type = "solid";
+        else if (e.noPass && c.type === "wall" && !c.canBreak) c.type = "solid";
+      }
+    } catch (err) { /* 覆盖文件坏了就忽略 */ }
+  }
   const hero = t.data.firstData.hero;
   const values = t.data.values;
   const table = opts.dmgTable !== null ? loadDamageTable(name) : null;
