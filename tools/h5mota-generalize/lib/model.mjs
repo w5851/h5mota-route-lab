@@ -36,6 +36,7 @@ export function buildModel(name, opts = {}) {
 
   // 运行时快照优先：engine/dump_runtime.mjs 直接用引擎的 core.getBlock/core.noPass 导出整张图，
   // 门/开关门/实心/岩浆全部是真实状态，比解析 project.min.js 可靠。
+  let usedRuntime = false;
   const rtFile = path.join(process.env.H5MOTA_WORK || ".", `runtime_${name}.json`);
   if (opts.useRuntime !== false && fs.existsSync(rtFile)) {
     try {
@@ -47,11 +48,12 @@ export function buildModel(name, opts = {}) {
           if (c.cls === "items") type = "item";
           else if (c.cls === "enemys" || c.cls === "enemy48") type = "enemy";
           else if (c.keys && c.keys.length) type = "door";
+          else if (c.canBreak) type = "wall";       // 可破墙（镐能砸开）——引擎里 noPass 但 canBreak
           else if (!c.noPass) type = "floor";
           const k = (c.keys && c.keys[0]) || "";
           return {
             x: c.x, y: c.y, num: 0, id: c.id, cls: c.cls, type,
-            canBreak: false,
+            canBreak: !!c.canBreak,
             doorColor: type === "door"
               ? (/yellow/i.test(k) ? "yellow" : /blue/i.test(k) ? "blue" : /red/i.test(k) ? "red" : /green/i.test(k) ? "green" : "special")
               : null,
@@ -67,6 +69,7 @@ export function buildModel(name, opts = {}) {
           items: { keys: rt.items.keys || {}, tools: rt.items.tools || {}, constants: rt.items.constants || {} },
         };
         if (rt.values) t.data.values = rt.values;
+        usedRuntime = true;
       }
     } catch (err) { /* 快照坏了就用原来的 */ }
   }
@@ -180,6 +183,10 @@ export function buildModel(name, opts = {}) {
   };
   const st = (t.data.firstData && t.data.firstData.startText) || [];
   for (const act of Array.isArray(st) ? st : []) {
+    // 用运行时快照时，startText 里的道具**不能**算进去：
+    // 快照里的 hero.items 才是引擎真实开局道具（1minute 的 startText 写了黄/蓝钥匙+镐，
+    // 但引擎开局实际一把都没有，照抄会让模型凭空多 3 件道具）。
+    if (usedRuntime) break;
     if (!act || act.type !== "setValue" || typeof act.name !== "string") continue;
     const n = Number(act.value);
     if (!Number.isFinite(n)) continue;

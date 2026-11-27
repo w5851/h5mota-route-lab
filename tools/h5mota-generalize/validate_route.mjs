@@ -40,6 +40,9 @@ for (let i = 0; i < route.steps.length; i++) {
     if (d == null) { console.log(`#${i + 1} ${b.id} 打不过(atk=${st.atk},def=${st.def})`); bad++; break; }
     if (d >= st.hp) { console.log(`#${i + 1} ${b.id} 伤害 ${d} >= hp ${st.hp}`); bad++; break; }
     st.hp -= d;
+  } else if (b.kind === "wall") {
+    if (st.pick <= 0) { console.log(`#${i + 1} 缺镐 (wall ${b.id})`); bad++; break; }
+    st.pick--;
   } else { console.log(`#${i + 1} ${b.id} 类型 ${b.kind} 无法支付`); bad++; break; }
   st.blkMask |= 1n << BigInt(bi);
   for (const c of b.adj) { if (((st.compMask >> BigInt(c)) & 1n) === 0n) { st.compMask |= 1n << BigInt(c); t.applyItems(st, c); } }

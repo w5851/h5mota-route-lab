@@ -29,6 +29,8 @@ for (const name of names) {
         cells.push({
           x, y, id: ev ? ev.id : "", cls: ev ? ev.cls : "",
           noPass: core.noPass(x, y),
+          canBreak: !!(ev && ev.canBreak),
+          canPass: !!(ev && ev.canPass),
           keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null,
           trigger: ev ? ev.trigger : null,
         });

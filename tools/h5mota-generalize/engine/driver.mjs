@@ -58,11 +58,19 @@ export async function startGame(page, { maxPresses = 30, log = () => {} } = {}) 
     st = await getState(page);
   }
   if (st.floorId) {
+    // 进场后可能还有"开场剧情"在发道具（钥匙/镐/炸弹）：继续推进到真正空闲，
+    // 否则模型算初始道具会跟引擎对不上（1minute 就是黄钥匙+蓝钥匙+镐各 1）
+    for (let i = 0; i < 25; i++) {
+      const busy = await page.evaluate(() => !!(core.status.event && core.status.event.id));
+      if (!busy) break;
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(220);
+    }
     // 确保控制权解锁
     await page.evaluate(() => { try { if (core.status.lockControl) core.control.unLockControl(); } catch (e) {} });
     await page.waitForTimeout(200);
     st = await getState(page);
-    log("started on " + st.floorId + " pos=" + st.pos);
+    log("started on " + st.floorId + " pos=" + st.pos + " keys=" + st.yellowKey + "/" + st.blueKey + " pick=" + st.pickaxe);
   } else {
     log("start FAILED, state=" + JSON.stringify(st));
   }
