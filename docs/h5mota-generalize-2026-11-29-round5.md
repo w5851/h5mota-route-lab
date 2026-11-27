@@ -45,3 +45,14 @@
 2. 建模 `moneyShop`：把"钱 → 属性"作为可行动作（用引擎里的 shop 数据读价格/效果）
 3. 回放侧支持"在 NPC 前触发 action 事件并选择选项"（键盘驱动 choices UI）
 4. 重新跑 `batch_v4`，再验证
+
+## 5. 追加探查（写完之后拿到的硬信息）
+
+- `MMSingle` 的商店：`(1,0)` 的 `moneyShop` 触发 `{"type":"openShop","id":"shop1"}`，
+  也就是要**走旁边按动作键 → 弹出商店 UI → 选商品购买**。开局 money=0，靠打怪攒钱。
+- `extremeSimply` 开局自带 `lifeWand: 1`（`tools` 里），配 `man` NPC 可以换 1 点攻/防——但只有 1 点，影响有限。
+- 96 座塔里 **17 座有 jumpShoes**（`zjydj` 3 个、`GhostTower2`/`joke*` 各 2 个），
+  `MMSingle` 有 **3 个商店**。
+- 结论更明确了：**jumpShoes（跨格）+ 商店（钱换属性）** 这两块补上之前，
+  大多数塔在模型里都会是"无解"，这也是本轮 0/86 的主因。
+
