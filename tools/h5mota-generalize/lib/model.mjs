@@ -38,9 +38,11 @@ export function buildModel(name, opts = {}) {
   // 门/开关门/实心/岩浆全部是真实状态，比解析 project.min.js 可靠。
   let usedRuntime = false;
   const rtFile = path.join(process.env.H5MOTA_WORK || ".", `runtime_${name}.json`);
-  if (opts.useRuntime !== false && fs.existsSync(rtFile)) {
+  // 允许直接注入一份"刚 dump 的"运行时快照（闭环规划用：每步都重建模型）
+  if (opts.runtimeDump) { try { t.__rt = opts.runtimeDump; } catch (e) {} }
+  if (opts.useRuntime !== false && (opts.runtimeDump || fs.existsSync(rtFile))) {
     try {
-      const rt = JSON.parse(fs.readFileSync(rtFile, "utf8"));
+      const rt = opts.runtimeDump || JSON.parse(fs.readFileSync(rtFile, "utf8"));
       if (Array.isArray(rt.cells) && rt.cells.length === rt.W * rt.H) {
         t.W = rt.W; t.H = rt.H;
         t.cells = rt.cells.map((c) => {
@@ -172,7 +174,20 @@ export function buildModel(name, opts = {}) {
   const compCells = Array.from({ length: nComp }, () => []);
   for (let i = 0; i < N; i++) if (comp[i] >= 0) compCells[comp[i]].push(i);
 
-  const startComp = comp[(hero.loc.y * W + hero.loc.x)];
+  // 英雄可能正站在"模型判成 blocker"的格子上（刚杀完怪、刚破墙、刚开门那一瞬间），
+  // 这时按最近的自由格兜底，否则 startComp=-1 会把后面全搞崩。
+  let startComp = comp[(hero.loc.y * W + hero.loc.x)];
+  if (startComp < 0) {
+    const sx = hero.loc.x, sy = hero.loc.y;
+    let bestD = Infinity;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const c2 = comp[y * W + x];
+      if (c2 < 0) continue;
+      const d = Math.abs(x - sx) + Math.abs(y - sy);
+      if (d < bestD) { bestD = d; startComp = c2; }
+    }
+    if (startComp < 0) startComp = 0;
+  }
 
   // 初始道具：hero.items 里已经带的数量 + firstData.startText 的 setValue item:xxx
   const hi = (hero.items && hero.items.tools) || {};
