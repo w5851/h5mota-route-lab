@@ -218,7 +218,32 @@ async function planFrom(d) {
   return { steps, modelHp: res.best.finalHp, model };
 }
 
-await pickupStartComp();
+// 走完一步就把"当前可达的道具"捡掉：模型假设"进入组件即拿到该组件道具"，
+// 执行器必须真的把这些道具吃到嘴里，否则账目会越差越多。
+async function lootReachable(maxItems = 6) {
+  for (let t = 0; t < maxItems; t++) {
+    const d = await dump();
+    if (d.over) return;
+    const { pass, from } = passOf(d);
+    let bestPath = null;
+    for (let i = 0; i < d.cells.length; i++) {
+      if (d.cells[i].cls !== "items" || !pass[i]) continue;
+      const p = bfs(pass, d.W, d.H, from, i);
+      if (p && (!bestPath || p.length < bestPath.length)) bestPath = p;
+    }
+    if (!bestPath || bestPath.length <= 1) return;
+    for (let i = 1; i < bestPath.length; i++) {
+      const a = bestPath[i - 1], b = bestPath[i];
+      const dir = b - a === 1 ? "right" : b - a === -1 ? "left" : b - a === d.W ? "down" : "up";
+      await moveStep(page, dir);
+      await page.waitForTimeout(45);
+    }
+  }
+}
+
+// 默认不提前全捡：模型按"进入组件即拿到该组件全部道具"记账，提前捡会让账目对不上
+if (process.env.NO_PICKUP === "1") console.log("[skip] NO_PICKUP=1，不提前拾取");
+else await pickupStartComp();
 let d = await dump();
 console.log(`[pickup] hp=${d.hero.hp} atk=${d.hero.atk} def=${d.hero.def} tools=${JSON.stringify(d.items.tools)}`);
 
@@ -289,6 +314,7 @@ while (guard++ < 60) {
       const fin = await getState(page);
       console.log(`  ${step.kind}:${step.id}(${step.x},${step.y}) -> hp=${fin.hp} atk=${fin.atk} def=${fin.def}${fin.gameOver ? (fin.win ? " WIN" : " DEAD") : ""}`);
       idx++;
+      await lootReachable(4); // 走完一步就把可达道具吃掉，跟模型的"进入组件即拿到"对齐
       continue;
     }
   }
