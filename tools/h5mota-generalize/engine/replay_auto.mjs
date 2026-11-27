@@ -158,10 +158,18 @@ for (let si = 0; si < route.steps.length && !finished; si++) {
     const [ax, ay] = await heroPos();
     const hpBefore = (await getState(page)).hp;
     const d = gx === ax + 1 ? "right" : gx === ax - 1 ? "left" : gy === ay + 1 ? "down" : "up";
-    await moveStep(page, d);
+    const isWall = (() => { const bi2 = model.blockerAt.get(gate); return bi2 != null && model.blockers[bi2].kind === "wall"; })();
+    if (isWall) {
+      await page.evaluate((dir) => { core.setHeroLoc("direction", dir); core.drawHero(); }, d);
+      await page.waitForTimeout(120);
+      await page.evaluate(() => { try { core.useItem("pickaxe"); } catch (e) {} });
+      await page.waitForTimeout(700);
+    } else {
+      await moveStep(page, d);
+    }
     const st = await settle(hpBefore);
     const [bx2, by2] = await heroPos();
-    const opened = by2 * W + bx2 === gate;
+    const opened = isWall ? !(await liveGrid())[gate] === false || (await liveGrid())[gate] : by2 * W + bx2 === gate;
     console.log(`  开 ${bi != null ? model.blockers[bi].kind + ":" + model.blockers[bi].id : "?"}(${gx},${gy}) hp ${hpBefore}→${st.hp} ${opened ? "ok" : "FAIL"}`);
     trace.push({ act: "open", at: [gx, gy], hpBefore, hpAfter: st.hp, paid: opened });
     if (!opened) { guard = 99; break; }

@@ -34,6 +34,7 @@ const world = () => page.evaluate(({ W, H }) => {
       isItem: !!ev && ev.cls === "items",
       isEnemy: !!ev && (ev.cls === "enemys" || ev.cls === "enemy48"),
       keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null,
+      isBreak: !!(ev && ev.canBreak),
     };
   }
   return { cells, hero: { x: core.getHeroLoc("x"), y: core.getHeroLoc("y"), hp: core.status.hero.hp, atk: core.status.hero.atk, def: core.status.hero.def }, keys: core.status.hero.items.keys, tools: core.status.hero.items.tools, win: !!core.status.win, over: !!core.status.gameOver };
@@ -169,13 +170,44 @@ for (let step = 0; step < 150 && !win; step++) {
         const safe = d <= hero.hp * frac;
         cands.push({ idx: fi, kind: "enemy", id: c.id, cost: d, score: (safe ? 900 : 300) - d });
       }
+    } else if (c.isBreak) {
+      const picks = (w.tools && (w.tools.pickaxe || w.tools.pick)) || 0;
+      if (picks > 0) cands.push({ idx: fi, kind: "wall", id: c.id, cost: 0, score: 450 });
     } else if (c.keys && c.keys.length) {
       const kk = c.keys[0];
       const have = (w.keys && (w.keys[kk] || 0)) || 0;
       if (have > 0) cands.push({ idx: fi, kind: "door", id: c.id, cost: 0, score: 500 });
     }
   }
-  if (!cands.length) { console.log("[STOP] 前沿没有能打/能开的东西"); break; }
+  if (!cands.length) {
+    // 还有炸弹就炸开一道口子（引擎的 useItem 需要先站到旁边）
+    const bombs = (w.tools && w.tools.bomb) || 0;
+    if (bombs > 0) {
+      const enemies = [...frontier].filter((fi) => w.cells[fi].isEnemy);
+      if (enemies.length) {
+        const tgt = enemies[0];
+        const path = bfs(passGrid, pos, tgt);
+        const stand = path ? path[path.length - 2] : null;
+        if (stand != null) {
+          await walkToCell(stand, await world());
+          const w3 = await world();
+          const hpB = w3.hero.hp;
+          try {
+            await page.evaluate(({ W2, t }) => {
+              const x = t % W2, y = (t / W2) | 0;
+              try { return String(core.useItem("bomb", x, y)); } catch (e) { return "ERR " + e; }
+            }, { W2: W, t: tgt });
+          } catch (e) { console.log("[BOMB ERR] " + e.message); }
+          await page.waitForTimeout(1200);
+          const fin2 = await getState(page);
+          console.log("[BOMB] " + (tgt % W) + "," + ((tgt / W) | 0) + " hp " + hpB + "→" + fin2.hp);
+          if (fin2.win) { win = true; break; }
+          continue;
+        }
+      }
+    }
+    console.log("[STOP] 前沿没有能打/能开的东西"); break;
+  }
   cands.sort((a, b2) => b2.score - a.score);
   const act = cands[0];
   // 走到它旁边
@@ -187,11 +219,20 @@ for (let step = 0; step < 150 && !win; step++) {
   const p2 = w2.hero.y * W + w2.hero.x;
   const dd = act.idx === p2 + 1 ? "right" : act.idx === p2 - 1 ? "left" : act.idx === p2 + W ? "down" : "up";
   const hpBefore = w2.hero.hp;
-  await moveStep(page, dd);
+  if (act.kind === "wall") {
+    // 破墙镐是"使用道具"，不是走过去：面向墙 -> core.useItem('pickaxe')
+    await page.evaluate((dir) => { core.setHeroLoc("direction", dir); core.drawHero(); }, dd);
+    await page.waitForTimeout(120);
+    await page.evaluate(() => { try { core.useItem("pickaxe"); } catch (e) {} });
+    await page.waitForTimeout(700);
+  } else {
+    await moveStep(page, dd);
+  }
   for (let i = 0; i < 30; i++) { const s2 = await getState(page); if (s2.win || s2.gameOver || s2.hp !== hpBefore) break; await page.keyboard.press("Enter"); await page.waitForTimeout(160); }
   const fin = await getState(page);
   const after = await world();
-  const at = after.hero.y * W + after.hero.x === act.idx;
+  // 破墙：英雄不会移动，判据是"墙没了"
+  const at = act.kind === "wall" ? !!after.cells[act.idx].pass : after.hero.y * W + after.hero.x === act.idx;
   console.log(`[ACT] ${act.kind}:${act.id}(${act.idx % W},${(act.idx / W) | 0}) hp ${hpBefore}→${fin.hp} atk=${fin.atk} def=${fin.def} ${at ? "ok" : "FAIL"}${fin.win ? " WIN" : ""}`);
   if (fin.win) { win = true; break; }
   if (!at) { console.log("[STOP] 动作没生效（引擎拒绝）"); break; }
