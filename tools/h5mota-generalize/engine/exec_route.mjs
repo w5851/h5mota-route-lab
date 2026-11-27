@@ -36,7 +36,7 @@ const dump = () => page.evaluate(() => {
   const cells = [];
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const b = core.getBlock(x, y); const ev = b && b.event;
-    cells.push({ x, y, id: ev ? ev.id : "", cls: ev ? ev.cls : "", noPass: core.noPass(x, y), isArrow: !!(ev && /^arrow/i.test(ev.id)), canBreak: !!(ev && ev.canBreak), keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null });
+    cells.push({ x, y, id: ev ? ev.id : "", cls: ev ? ev.cls : "", noPass: core.noPass(x, y), isArrow: !!(ev && /^arrow/i.test(ev.id)), canBreak: !!(ev && ev.canBreak), empty: core.getBlockId ? (core.getBlockId(x, y) == null) : !ev, keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null });
   }
   return { W, H, bigW: core.bigmap ? core.bigmap.width : W, bigH: core.bigmap ? core.bigmap.height : H, cells, hero: { x: core.getHeroLoc("x"), y: core.getHeroLoc("y"), hp: core.status.hero.hp, atk: core.status.hero.atk, def: core.status.hero.def }, win: !!core.status.gameOver && core.status.hero.hp > 0, over: !!core.status.gameOver, items: core.status.hero.items };
 });
@@ -142,7 +142,7 @@ for (const step of route.steps) {
       const tx = d0.bigW - 1 - x, ty = d0.bigH - 1 - y;
       if (tx >= 0 && ty >= 0 && tx < d0.W && ty < d0.H) {
         const j = ty * d0.W + tx;
-        if (d0.cells[j].id === "" && d0.cells[j].cls === "") { pick = cur; break; }
+        if (d0.cells[j].empty) { pick = cur; break; }
       }
       for (const [dx, dy] of DIRS) {
         const nx = x + dx, ny = y + dy;

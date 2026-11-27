@@ -196,7 +196,7 @@ export function buildModel(name, opts = {}) {
   const hi = (hero.items && hero.items.tools) || {};
   const hk = (hero.items && hero.items.keys) || {};
   const initial = {
-    pick: hi.pickaxe || 0, bomb: hi.bomb || 0, fly: hi.fly || 0,
+    pick: hi.pickaxe || 0, bomb: hi.bomb || 0, fly: (hi.fly || 0) + (hi.centerFly || 0),
     ky: hk.yellowKey || hi.yellowKey || 0,
     kb: hk.blueKey || hi.blueKey || 0,
     kr: hk.redKey || hi.redKey || 0,
@@ -239,7 +239,9 @@ export function buildModel(name, opts = {}) {
         const tx = bigW - 1 - x, ty = bigH - 1 - y;
         if (tx < 0 || ty < 0 || tx >= W || ty >= H) continue;
         const j = ty * W + tx;
-        if (!(cells[j].id === "" && cells[j].cls === "")) continue; // 必须完全空格
+        const cj = cells[j];
+        const emptyJ = cj.empty != null ? cj.empty : (cj.id === "" && cj.cls === "");
+        if (!emptyJ) continue; // 目标必须是 getBlockId==null 的真空格
         const c2 = comp[j];
         if (c2 < 0 || c2 === c1) continue;
         if (!flyTo.has(c1)) flyTo.set(c1, new Set());

@@ -47,21 +47,25 @@ async function dumpRT() {
       cells.push({
         x, y, id: ev ? ev.id : "", cls: ev ? ev.cls : "",
         noPass: core.noPass(x, y),
-        canBreak: !!(ev && ev.canBreak),
+        canBreak: !!(ev && ev.canBreak), empty: core.getBlockId ? (core.getBlockId(x, y) == null) : !ev,
         isArrow: !!(ev && /^arrow/i.test(ev.id)),
         keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null,
       });
     }
+    const itemEffects = {};
+    for (const [iid, it] of Object.entries(core.material.items || {})) {
+      if (it && it.itemEffect) itemEffects[iid] = String(it.itemEffect);
+    }
     return {
       floorId: fid, W, H,
-    bigW: core.bigmap ? core.bigmap.width : W,
-    bigH: core.bigmap ? core.bigmap.height : H,
-    cells,
+      bigW: core.bigmap ? core.bigmap.width : W,
+      bigH: core.bigmap ? core.bigmap.height : H,
+      cells, itemEffects,
       ratio: core.status.thisMap ? core.status.thisMap.ratio : 1,
       values: core.values || {},
       hero: { hp: core.status.hero.hp, atk: core.status.hero.atk, def: core.status.hero.def, mdef: core.status.hero.mdef || 0, loc: { x: core.getHeroLoc("x"), y: core.getHeroLoc("y") } },
       items: { keys: core.status.hero.items.keys || {}, tools: core.status.hero.items.tools || {}, constants: core.status.hero.items.constants || {} },
-      win: !!core.status.win, over: !!core.status.gameOver,
+      win: !!core.status.win || (!!core.status.gameOver && !!core.status.hero && core.status.hero.hp > 0), over: !!core.status.gameOver,
     };
   });
 }
@@ -204,6 +208,46 @@ for (let round = 0; round < 60 && !win; round++) {
     continue;
   }
   const chain = reconstructPath(res.best);
+  // 飞行步（via = -1）：走到"镜像格为空"的位置再用 centerFly
+  if (chain.length && chain[0].via === -1) {
+    const W1 = rt.W, H1 = rt.H;
+    const pass1 = rt.cells.map((c) => !c.noPass && !c.isArrow);
+    const from1 = rt.hero.loc.y * W1 + rt.hero.loc.x;
+    pass1[from1] = true;
+    const seen1 = new Set([from1]); const q1 = [from1];
+    let pick1 = null;
+    while (q1.length) {
+      const cur = q1.shift();
+      const x = cur % W1, y = (cur / W1) | 0;
+      const tx = rt.bigW - 1 - x, ty = rt.bigH - 1 - y;
+      if (tx >= 0 && ty >= 0 && tx < W1 && ty < H1) {
+        const j = ty * W1 + tx;
+        if (rt.cells[j].empty) { pick1 = cur; break; }
+      }
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W1 || ny >= H1) continue;
+        const ni = ny * W1 + nx;
+        if (seen1.has(ni) || !pass1[ni]) continue;
+        seen1.add(ni); q1.push(ni);
+      }
+    }
+    if (pick1 == null) { console.log("[stop] 没有可飞行位置"); break; }
+    console.log(`[plan ${round + 1}] 飞行 -> 组件 c${chain[0].st.flyComp}`);
+    const path1 = bfs(pass1, W1, H1, from1, pick1);
+    if (path1) for (let i = 1; i < path1.length; i++) {
+      const a = path1[i - 1], b2 = path1[i];
+      const dd1 = b2 === a + 1 ? "right" : b2 === a - 1 ? "left" : b2 === a + W1 ? "down" : "up";
+      await moveStep(page, dd1);
+      await page.waitForTimeout(55);
+    }
+    const beforeFly = await dumpRT();
+    await page.evaluate(() => { try { core.useItem("centerFly"); } catch (e) {} });
+    await page.waitForTimeout(900);
+    const afterFly = await dumpRT();
+    console.log(`   -> fly (${beforeFly.hero.loc.x},${beforeFly.hero.loc.y}) → (${afterFly.hero.loc.x},${afterFly.hero.loc.y}) hp=${afterFly.hero.hp}`);
+    continue;
+  }
   // 空链 = boss 已经贴着可达区域，这一步就是打 boss
   const useBomb = !!(chain[0] && chain[0].st && chain[0].st.bombedNow);
   const first = chain.length ? model.blockers[chain[0].via] : model.blockers[model.blockerAt.get(bossCell)];
