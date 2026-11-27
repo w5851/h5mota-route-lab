@@ -66,8 +66,13 @@ async function goToCell(target, allowTarget = false) {
   const W = d.W, H = d.H;
   const pass = d.cells.map((c) => !c.noPass);
   const from = d.hero.y * W + d.hero.x;
+  if (from < 0 || from >= pass.length) return false;
+  pass[from] = true; // 英雄脚下永远可站
   const p = bfs(pass, W, H, from, target);
-  if (!p) return false;
+  if (!p) {
+    console.log(`   [dbg] 走不到 target=${target % W},${(target / W) | 0} from=${d.hero.x},${d.hero.y}`);
+    return false;
+  }
   for (let i = 1; i < p.length; i++) {
     const a = p[i - 1], b = p[i];
     const dir = b === a + 1 ? "right" : b === a - 1 ? "left" : b === a + W ? "down" : "up";
