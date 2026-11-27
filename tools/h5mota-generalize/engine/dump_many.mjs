@@ -40,9 +40,14 @@ for (const name of names) {
       for (const [iid, it] of Object.entries(core.material.items || {})) {
         if (it && it.itemEffect) itemEffects[iid] = String(it.itemEffect);
       }
+      // floors[fid].afterBattle 是 "x,y" -> 动作数组；含 win 的就是通关格（boss 格）
+      const abMap = F.afterBattle || {};
+      const afterBattleCells = Object.keys(abMap);
+      const winCells = afterBattleCells.filter((k) => /win/.test(JSON.stringify(abMap[k])));
       return {
         floorId: fid, W, H, cells, itemEffects,
         eventCells: Object.keys(F.events || {}),
+        afterBattleCells, winCells,
         ratio: core.status.thisMap ? core.status.thisMap.ratio : 1,
         values: core.values || {},
         hero: { hp: core.status.hero.hp, atk: core.status.hero.atk, def: core.status.hero.def, mdef: core.status.hero.mdef || 0, loc: { x: core.getHeroLoc("x"), y: core.getHeroLoc("y") } },
