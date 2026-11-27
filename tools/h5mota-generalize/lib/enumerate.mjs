@@ -91,8 +91,10 @@ export function enumerateSolve(model, opts = {}) {
       return out;
     };
 
-    // 连通扩张：paid/dead 的 blocker 只有和区域连上才生效
+    // 连通扩张：paid/dead 的 blocker 只有和区域连上才生效；
+    // 开门/砸墙在这里**按顺序真实扣资源**，扣不起就把这组配置判死。
     const connected = new Set();
+    let bad = false;
     const expandPaid = () => {
       let changed = true;
       while (changed) {
@@ -104,6 +106,19 @@ export function enumerateSolve(model, opts = {}) {
           for (const c of b.adj) if (((st.compMask >> BigInt(c)) & 1n) === 1n) { ok = true; break; }
           if (!ok) for (const bj of b.adjBlockers) if (connected.has(bj)) { ok = true; break; }
           if (!ok) continue;
+          // 门要对应颜色钥匙，墙要镐
+          if (!dead.has(bi)) {
+            if (b.kind === "door") {
+              if (b.doorColor === "yellow") { if (st.ky <= 0) { bad = true; return; } st.ky--; }
+              else if (b.doorColor === "blue") { if (st.kb <= 0) { bad = true; return; } st.kb--; }
+              else if (b.doorColor === "red") { if (st.kr <= 0) { bad = true; return; } st.kr--; }
+              else { bad = true; return; }
+            } else if (b.kind === "wall") {
+              if (st.pick <= 0) { bad = true; return; }
+              st.pick--;
+            } else { bad = true; return; }
+            st.path.push(bi);
+          }
           connected.add(bi);
           changed = true;
           for (const c of b.adj) if (addComp(c)) changed = true;
@@ -111,6 +126,7 @@ export function enumerateSolve(model, opts = {}) {
       }
     };
     expandPaid();
+    if (bad) return null;
 
     for (let iter = 0; iter < 200; iter++) {
       // 杀掉所有当前可杀的怪里伤害最小的
