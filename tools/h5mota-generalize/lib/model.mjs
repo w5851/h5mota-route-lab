@@ -1,0 +1,170 @@
+// 单层塔的区域图模型：
+// - 把"可自由行走"的格子（地板/道具）收缩成连通块（component）
+// - 门 / 可破墙 / 敌人 是"压缩点"（blocker），付代价才能通过
+// - 走过 blocker 即可扩张到它相邻的未访问块
+// 这样搜索状态 = (已访问块集合, 钥匙, 镐, 炸弹)，而不是 2^(格子数)
+import fs from "node:fs";
+import path from "node:path";
+import { loadTower, damageOf } from "./tower.mjs";
+
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+export function loadDamageTable(name) {
+  const p = path.join(process.env.H5MOTA_WORK || ".", `dmg_${name}.json`);
+  if (!fs.existsSync(p)) return null;
+  const raw = JSON.parse(fs.readFileSync(p, "utf8"));
+  const map = new Map();
+  for (const row of raw.rows) map.set(row.id, row.v);
+  return map;
+}
+
+export function dmgLookup(table, id, atk, def, fallbackEnemy) {
+  if (table && table.has(id)) {
+    const v = table.get(id)[Math.round(atk) + "," + Math.round(def)];
+    if (v === undefined) return null;
+    if (v === -2) return null;
+    if (v === -1) return null; // -1 = 打不过
+    return v;
+  }
+  if (!fallbackEnemy) return null;
+  if (atk <= fallbackEnemy.def) return null;
+  return damageOf(fallbackEnemy, atk, def);
+}
+
+export function buildModel(name, opts = {}) {
+  const t = loadTower(name);
+  const W = t.W, H = t.H;
+  const N = W * H;
+  const cells = t.cells;
+  const hero = t.data.firstData.hero;
+  const values = t.data.values;
+  const table = opts.dmgTable !== null ? loadDamageTable(name) : null;
+
+  const isFree = (c) => c.type === "floor" || c.type === "item" || c.type === "special";
+  const isBlocker = (c) => c.type === "wall" || c.type === "door" || c.type === "enemy";
+
+  // 连通块划分（只看自由格）
+  const comp = new Int32Array(N).fill(-1);
+  let nComp = 0;
+  for (let i = 0; i < N; i++) {
+    if (!isFree(cells[i]) || comp[i] >= 0) continue;
+    const stack = [i];
+    comp[i] = nComp;
+    while (stack.length) {
+      const c = stack.pop();
+      const cx = c % W, cy = (c / W) | 0;
+      for (const [dx, dy] of DIRS) {
+        const nx = cx + dx, ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const ni = ny * W + nx;
+        if (comp[ni] >= 0 || !isFree(cells[ni])) continue;
+        comp[ni] = nComp;
+        stack.push(ni);
+      }
+    }
+    nComp++;
+  }
+
+  // 每块的物品汇总
+  const compItems = Array.from({ length: nComp }, () => []);
+  for (let i = 0; i < N; i++) if (comp[i] >= 0 && cells[i].type === "item") compItems[comp[i]].push({ cell: i, id: cells[i].itemId });
+
+  // blocker 列表 + 相邻块
+  const blockers = [];
+  const blockerAt = new Map();
+  for (let i = 0; i < N; i++) {
+    const c = cells[i];
+    if (!isBlocker(c)) continue;
+    const adj = new Set();
+    const cx = i % W, cy = (i / W) | 0;
+    for (const [dx, dy] of DIRS) {
+      const nx = cx + dx, ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const ni = ny * W + nx;
+      if (comp[ni] >= 0) adj.add(comp[ni]);
+    }
+    blockerAt.set(i, blockers.length);
+    blockers.push({
+      cell: i, x: cx, y: cy, kind: c.type, id: c.id,
+      adj: [...adj],
+      adjBlockers: [],
+      canBreak: c.canBreak,
+      enemyId: c.type === "enemy" ? c.enemyId : null,
+      doorColor: c.type === "door" ? (c.doorColor || null) : null,
+    });
+  }
+  // blocker 与 blocker 直接相邻（门旁边是怪/墙的链式结构，必须建模）
+  for (const b of blockers) {
+    const cx = b.x, cy = b.y;
+    for (const [dx, dy] of DIRS) {
+      const nx = cx + dx, ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+      const ni = ny * W + nx;
+      const bi2 = blockerAt.get(ni);
+      if (bi2 != null && bi2 !== blockerAt.get(b.cell)) b.adjBlockers.push(bi2);
+    }
+  }
+  // blocker -> 相邻块 的倒排
+  const compBlockers = Array.from({ length: nComp }, () => []);
+  blockers.forEach((b, bi) => b.adj.forEach((c) => compBlockers[c].push(bi)));
+
+  // 每块的格子列表（用于还原行走路线）
+  const compCells = Array.from({ length: nComp }, () => []);
+  for (let i = 0; i < N; i++) if (comp[i] >= 0) compCells[comp[i]].push(i);
+
+  const startComp = comp[(hero.loc.y * W + hero.loc.x)];
+
+  // 初始道具：hero.items 里已经带的数量 + firstData.startText 的 setValue item:xxx
+  const hi = (hero.items && hero.items.tools) || {};
+  const hk = (hero.items && hero.items.keys) || {};
+  const initial = {
+    pick: hi.pickaxe || 0, bomb: hi.bomb || 0, fly: hi.fly || 0,
+    ky: hk.yellowKey || 0, kb: hk.blueKey || 0, kr: hk.redKey || 0, other: 0,
+  };
+  const st = (t.data.firstData && t.data.firstData.startText) || [];
+  for (const act of Array.isArray(st) ? st : []) {
+    if (!act || act.type !== "setValue" || typeof act.name !== "string") continue;
+    const n = Number(act.value);
+    if (!Number.isFinite(n)) continue;
+    if (act.name === "item:pickaxe") initial.pick = n;
+    else if (act.name === "item:bomb") initial.bomb = n;
+    else if (act.name === "item:yellowKey") initial.ky = n;
+    else if (act.name === "item:blueKey") initial.kb = n;
+    else if (act.name === "item:redKey") initial.kr = n;
+    else if (act.name === "item:fly") initial.fly = n;
+  }
+  // 兜底：如果塔没写 startText 的镐，沿用 0（别默认给 1，会把塔算简单）
+
+  const keyHp = { redPotion: values.redPotion, bluePotion: values.bluePotion, yellowPotion: values.yellowPotion, greenPotion: values.greenPotion };
+  const gem = { redGem: values.redGem, blueGem: values.blueGem, greenGem: values.greenGem };
+
+  return {
+    name, W, H, N, cells, values, hero, table, nComp, comp, compCells, compItems, compBlockers, blockers, blockerAt, startComp,
+    isBlocker, isFree, initial,
+    keyHp, gem,
+    boss: opts.bossCell != null ? opts.bossCell : null,
+    applyItems(state, compIdx) {
+      for (const it of compItems[compIdx]) {
+        const id = it.id;
+        if (keyHp[id]) state.hp += keyHp[id];
+        else if (id === "redGem") state.atk += gem.redGem;
+        else if (id === "blueGem") state.def += gem.blueGem;
+        else if (id === "greenGem") state.mdef += gem.greenGem;
+        else if (id === "yellowKey") state.ky++;
+        else if (id === "blueKey") state.kb++;
+        else if (id === "redKey") state.kr++;
+        else if (id === "pickaxe") state.pick++;
+        else if (id === "bomb") state.bomb++;
+        else if (id === "centerFly") state.fly++;
+        else state.other = (state.other || 0) + 1;
+      }
+    },
+    enemyDamage(enemyId, atk, def) {
+      return dmgLookup(table, enemyId, atk, def, t.enemys[enemyId]);
+    },
+    enemyStats(enemyId) {
+      return t.enemys[enemyId];
+    },
+    tower: t,
+  };
+}

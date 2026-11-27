@@ -4,7 +4,7 @@ const WORK = process.env.H5MOTA_WORK || ".";
 import path from "node:path";
 
 const OUT = path.join(WORK, "towers");
-const FILES = ["data.js", "maps.js", "enemys.js", "items.js", "floors.js", "plugins.js", "events.js", "icons.js"];
+const FILES = ["data.js", "maps.js", "enemys.js", "items.js", "floors.js", "floors.min.js", "project.min.js", "plugins.js", "events.js", "icons.js"];
 const dirs = process.argv.slice(2);
 
 for (const d of dirs) {
