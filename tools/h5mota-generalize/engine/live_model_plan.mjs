@@ -121,7 +121,64 @@ for (let round = 0; round < 60 && !win; round++) {
   const bossCell = by * W + bx;
   if (model.blockerAt.get(bossCell) == null) { console.log("[STOP] 当前快照里 boss 不是 blocker"); break; }
   const res = astarRoute(model, { bossCell, maxPops: 400000, deadlineMs: Number(process.env.PLAN_MS || 2500), log: () => {} });
-  if (!res.best) { console.log(`[STOP] 第 ${round + 1} 轮模型无解 (hp=${rt.hero.hp} atk=${rt.hero.atk} def=${rt.hero.def})`); break; }
+  if (!res.best) {
+    // 模型这一步无解：退化成"贪心走一步"（挑区域收益最大且打得过的目标），下一轮再重新规划
+    if ((globalThis.__fallback || 0) >= 25) { console.log(`[STOP] 贪心兜底用尽 (hp=${rt.hero.hp})`); break; }
+    const grid = rt.cells.map((c) => !c.noPass);
+    const W0 = rt.W, H0 = rt.H;
+    const hp0 = rt.hero.loc.y * W0 + rt.hero.loc.x;
+    const reach = new Set([hp0]); const q = [hp0];
+    while (q.length) { const cur = q.shift(); const x = cur % W0, y = (cur / W0) | 0;
+      for (const [dx, dy] of DIRS) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W0 || ny >= H0) continue; const ni = ny * W0 + nx; if (reach.has(ni) || !grid[ni]) continue; reach.add(ni); q.push(ni); } }
+    const front = new Set();
+    for (const c of reach) { const x = c % W0, y = (c / W0) | 0;
+      for (const [dx, dy] of DIRS) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W0 || ny >= H0) continue; const ni = ny * W0 + nx; if (!grid[ni]) front.add(ni); } }
+    const picks = [];
+    for (const fi of front) {
+      const cell = rt.cells[fi];
+      const isEnemy = cell.cls === "enemys" || cell.cls === "enemy48";
+      if (isEnemy) {
+        const d = await page.evaluate(({ W1, i }) => { const x = i % W1, y = (i / W1) | 0; const bl = core.getBlock(x, y); if (!bl || !bl.event) return null; try { return core.enemys.getDamage(bl.event.id); } catch (e) { return null; } }, { W1: W0, i: fi });
+        if (d == null || d >= rt.hero.hp) continue;
+        picks.push({ fi, kind: "enemy", cost: d });
+      } else if (cell.canBreak && ((rt.items.tools && rt.items.tools.pickaxe) || 0) > 0) picks.push({ fi, kind: "wall", cost: 0 });
+      else if (cell.keys && cell.keys.length) {
+        const kk = cell.keys[0];
+        const have = ((rt.items.keys && rt.items.keys[kk]) || (rt.items.tools && rt.items.tools[kk]) || 0);
+        if (have > 0) picks.push({ fi, kind: "door", cost: 0 });
+      }
+    }
+    if (!picks.length) { console.log("[STOP] 模型无解且贪心也没有合法动作"); break; }
+    picks.sort((a, b) => a.cost - b.cost);
+    const chosen = picks[0];
+    const bi2 = model.blockerAt.get(chosen.fi);
+    const tgt = bi2 != null ? model.blockers[bi2] : { x: chosen.fi % W0, y: (chosen.fi / W0) | 0, kind: chosen.kind, id: "?" };
+    globalThis.__fallback = (globalThis.__fallback || 0) + 1;
+    console.log(`[fallback ${globalThis.__fallback}] 模型无解 -> 贪心 ${tgt.kind}:${tgt.id}(${tgt.x},${tgt.y}) cost=${chosen.cost}`);
+    // 复用下面的执行逻辑：把 first 指向这个目标
+    const fbT = tgt;
+    const passGrid2 = grid;
+    const pos2 = hp0;
+    let stand2 = null, path3 = null;
+    for (const [dx, dy] of DIRS) { const nx = fbT.x + dx, ny = fbT.y + dy; if (nx < 0 || ny < 0 || nx >= W0 || ny >= H0) continue; const ni = ny * W0 + nx; if (!passGrid2[ni]) continue; const p3 = bfs(passGrid2, W0, H0, pos2, ni); if (p3) { stand2 = ni; path3 = p3; break; } }
+    if (stand2 == null) { console.log("[STOP] 贪心目标旁边走不到"); break; }
+    for (let i = 1; i < path3.length; i++) { const a = path3[i - 1], b2 = path3[i]; const d = b2 === a + 1 ? "right" : b2 === a - 1 ? "left" : b2 === a + W0 ? "down" : "up"; await moveStep(page, d); await page.waitForTimeout(60); }
+    const w3 = await dumpRT();
+    const p4 = w3.hero.loc.y * W0 + w3.hero.loc.x;
+    const fbCell = fbT.y * W0 + fbT.x;
+    const dd2 = fbCell === p4 + 1 ? "right" : fbCell === p4 - 1 ? "left" : fbCell === p4 + W0 ? "down" : "up";
+    const hpB = w3.hero.hp;
+    if (fbT.kind === "wall") {
+      await page.evaluate((dir) => { core.setHeroLoc("direction", dir); core.drawHero(); }, dd2);
+      await page.waitForTimeout(120);
+      await page.evaluate(() => { try { core.useItem("pickaxe"); } catch (e) {} });
+      await page.waitForTimeout(600);
+    } else { await moveStep(page, dd2); await settle(hpB); }
+    const f3 = await getState(page);
+    console.log(`   -> hp=${f3.hp} atk=${f3.atk} def=${f3.def}${f3.win ? " WIN" : ""}`);
+    if (f3.win) { win = true; break; }
+    continue;
+  }
   const chain = reconstructPath(res.best);
   const first = model.blockers[chain[0].via];
   const isBoss = first.cell === bossCell;

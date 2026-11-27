@@ -190,11 +190,15 @@ export function buildModel(name, opts = {}) {
   }
 
   // 初始道具：hero.items 里已经带的数量 + firstData.startText 的 setValue item:xxx
+  // 注意：不同塔把钥匙放在 keys 或 tools 里（1minute 就放在 tools），两边都要读
   const hi = (hero.items && hero.items.tools) || {};
   const hk = (hero.items && hero.items.keys) || {};
   const initial = {
     pick: hi.pickaxe || 0, bomb: hi.bomb || 0, fly: hi.fly || 0,
-    ky: hk.yellowKey || 0, kb: hk.blueKey || 0, kr: hk.redKey || 0, other: 0,
+    ky: hk.yellowKey || hi.yellowKey || 0,
+    kb: hk.blueKey || hi.blueKey || 0,
+    kr: hk.redKey || hi.redKey || 0,
+    other: 0,
   };
   const st = (t.data.firstData && t.data.firstData.startText) || [];
   for (const act of Array.isArray(st) ? st : []) {
