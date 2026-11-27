@@ -83,7 +83,13 @@ export function loadTower(name) {
       // 引擎里 autotile/tileset/terrains/animates 默认多半是 noPass，宁可判实心也别当可走。
       if (cls === "items") type = "item";
       else if (cls === "enemys" || cls === "enemy48") type = "enemy";
-      else if (d.doorInfo) type = "door";
+      else if (d.doorInfo) {
+        // 只有 doorInfo.keys 里真写了钥匙的才是"钥匙门"；
+        // 空 keys 的是开关门/装饰门（引擎里永远 noPass），模型按实心处理，
+        // 否则会算出一条根本开不了的路线（MMSingle 的 yellowWall 就是这样）。
+        const names = d.doorInfo.keys ? Object.keys(d.doorInfo.keys) : [];
+        type = names.length ? "door" : "solid";
+      }
       else if (/^(lava|poison)/i.test(id) || /lava|poison|swamp/i.test(id)) {
         // 岩浆/毒沼：踩上去会掉血（引擎里 core.values.lavaDamage / poisonDamage）。
         // 模型里先当"实心"处理——绕开它，保证回放数值一致；真需要踩过去再单独建模。

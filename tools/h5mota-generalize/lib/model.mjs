@@ -33,6 +33,44 @@ export function dmgLookup(table, id, atk, def, fallbackEnemy) {
 
 export function buildModel(name, opts = {}) {
   const t = loadTower(name);
+
+  // 运行时快照优先：engine/dump_runtime.mjs 直接用引擎的 core.getBlock/core.noPass 导出整张图，
+  // 门/开关门/实心/岩浆全部是真实状态，比解析 project.min.js 可靠。
+  const rtFile = path.join(process.env.H5MOTA_WORK || ".", `runtime_${name}.json`);
+  if (opts.useRuntime !== false && fs.existsSync(rtFile)) {
+    try {
+      const rt = JSON.parse(fs.readFileSync(rtFile, "utf8"));
+      if (Array.isArray(rt.cells) && rt.cells.length === rt.W * rt.H) {
+        t.W = rt.W; t.H = rt.H;
+        t.cells = rt.cells.map((c) => {
+          let type = "solid";
+          if (c.cls === "items") type = "item";
+          else if (c.cls === "enemys" || c.cls === "enemy48") type = "enemy";
+          else if (c.keys && c.keys.length) type = "door";
+          else if (!c.noPass) type = "floor";
+          const k = (c.keys && c.keys[0]) || "";
+          return {
+            x: c.x, y: c.y, num: 0, id: c.id, cls: c.cls, type,
+            canBreak: false,
+            doorColor: type === "door"
+              ? (/yellow/i.test(k) ? "yellow" : /blue/i.test(k) ? "blue" : /red/i.test(k) ? "red" : /green/i.test(k) ? "green" : "special")
+              : null,
+            enemyId: type === "enemy" ? c.id : null,
+            itemId: type === "item" ? c.id : null,
+          };
+        });
+        t.data = t.data || {};
+        t.data.firstData = t.data.firstData || {};
+        t.data.firstData.hero = {
+          hp: rt.hero.hp, atk: rt.hero.atk, def: rt.hero.def, mdef: rt.hero.mdef || 0,
+          loc: { x: rt.hero.loc.x, y: rt.hero.loc.y, direction: "up" },
+          items: { keys: rt.items.keys || {}, tools: rt.items.tools || {}, constants: rt.items.constants || {} },
+        };
+        if (rt.values) t.data.values = rt.values;
+      }
+    } catch (err) { /* 快照坏了就用原来的 */ }
+  }
+
   const W = t.W, H = t.H;
   const N = W * H;
   const cells = t.cells;
