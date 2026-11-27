@@ -113,7 +113,7 @@ async function pickupReachable() {
 
 let win = false;
 for (let round = 0; round < 60 && !win; round++) {
-  await pickupReachable();
+  if (process.env.NO_PICKUP !== "1") await pickupReachable();
   const rt = await dumpRT();
   if (rt.win) { win = true; break; }
   const model = buildModel(name, { runtimeDump: rt });
@@ -180,7 +180,9 @@ for (let round = 0; round < 60 && !win; round++) {
     continue;
   }
   const chain = reconstructPath(res.best);
-  const first = model.blockers[chain[0].via];
+  // 空链 = boss 已经贴着可达区域，这一步就是打 boss
+  const useBomb = !!(chain[0] && chain[0].st && chain[0].st.bombedNow);
+  const first = chain.length ? model.blockers[chain[0].via] : model.blockers[model.blockerAt.get(bossCell)];
   const isBoss = first.cell === bossCell;
   console.log(`[plan ${round + 1}] hp=${rt.hero.hp} 模型终局=${res.best.finalHp} 下一步=${first.kind}:${first.id}(${first.x},${first.y})${isBoss ? " [BOSS]" : ""}`);
 
@@ -213,16 +215,27 @@ for (let round = 0; round < 60 && !win; round++) {
     await page.waitForTimeout(120);
     await page.evaluate(() => { try { core.useItem("pickaxe"); } catch (e) {} });
     await page.waitForTimeout(600);
+  } else if (useBomb) {
+    console.log("   [BOMB] 模型要求用炸弹炸 " + first.id);
+    await page.evaluate(({ W2, x, y }) => { try { core.useItem("bomb", x, y); } catch (e) {} }, { W2: W, x: first.x, y: first.y });
+    await page.waitForTimeout(900);
   } else {
     await moveStep(page, dd);
     await settle(hpBefore);
   }
-  const fin = await getState(page);
-  console.log(`   -> hp=${fin.hp} atk=${fin.atk} def=${fin.def} k=${fin.yellowKey}/${fin.blueKey} pick=${fin.pickaxe}${fin.win ? " WIN" : ""}`);
+  let fin = await getState(page);
+  if (isBoss || fin.win === false) {
+    // 打完 boss 的 afterBattle 是异步的：多等一会儿再判定通关
+    for (let i = 0; i < 20 && !fin.win && !fin.gameOver; i++) { await page.waitForTimeout(250); fin = await getState(page); }
+  }
+  console.log(`   -> hp=${fin.hp} atk=${fin.atk} def=${fin.def} k=${fin.yellowKey}/${fin.blueKey} pick=${fin.pickaxe}${fin.win ? " WIN" : ""}${fin.gameOver ? " DEAD" : ""}`);
   if (fin.win) { win = true; break; }
 }
 
-const fin = await getState(page);
+let fin0 = await getState(page);
+// 打完 boss 的 afterBattle 是异步的：多等一会儿再判定
+for (let i = 0; i < 24 && !fin0.win && !fin0.gameOver; i++) { await page.waitForTimeout(250); fin0 = await getState(page); }
+const fin = fin0;
 await page.screenshot({ path: path.join(WORK, `livemodel_${name}.png`) });
 fs.writeFileSync(path.join(WORK, `livemodel_${name}.json`), JSON.stringify({ tower: name, win: !!fin.win, hp: fin.hp, atk: fin.atk, def: fin.def, keys: [fin.yellowKey, fin.blueKey] }, null, 1), "utf8");
 console.log(`[done] win=${fin.win} hp=${fin.hp} atk=${fin.atk} def=${fin.def}`);

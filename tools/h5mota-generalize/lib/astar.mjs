@@ -186,7 +186,8 @@ export function astarRoute(model, opts = {}) {
       } else if (b.kind === "enemy") {
         const d = model.enemyDamage(b.enemyId, st.atk, st.def);
         if (d != null && d < st.hp) { const ns = Object.assign({}, st); ns.hp -= d; ns.dmg += d; push(ns); }
-        if (st.bomb > 0) { const ns = Object.assign({}, st); ns.bomb--; push(ns); }
+        // 用炸弹替代战斗：必须把"炸了哪个"记进状态，回路时执行器才能照做
+        if (st.bomb > 0) { const ns = Object.assign({}, st); ns.bomb--; ns.bombedNow = true; push(ns); }
       }
     }
   }
