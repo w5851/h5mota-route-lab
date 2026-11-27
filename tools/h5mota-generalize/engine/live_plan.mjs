@@ -159,25 +159,50 @@ for (let step = 0; step < 150 && !win; step++) {
       }
     }
   }
-  // 选一个动作：便宜怪 > 门 > 贵的怪
+  // 区域收益：把某格当成已开，看能新开多少格 / 捡到多少道具
+  const regionOf = (extra) => {
+    const pass2 = passGrid.slice();
+    if (extra != null) pass2[extra] = true;
+    const seen = new Set([pos]);
+    const q = [pos];
+    let items = 0;
+    while (q.length) {
+      const cur = q.shift();
+      const x = cur % W, y = (cur / W) | 0;
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const ni = ny * W + nx;
+        if (seen.has(ni) || !pass2[ni]) continue;
+        seen.add(ni); q.push(ni);
+        if (w.cells[ni].isItem) items++;
+      }
+    }
+    return { cells: seen.size, items };
+  };
+  const base = regionOf(null);
   const cands = [];
   for (const fi of frontier) {
     const c = w.cells[fi];
+    let kind = null, cost = 0;
     if (c.isEnemy) {
       const d = await dmgOf(fi);
-      const frac = Number(process.env.HP_FRAC || 0.3);
-      if (d != null && d < hero.hp) {
-        const safe = d <= hero.hp * frac;
-        cands.push({ idx: fi, kind: "enemy", id: c.id, cost: d, score: (safe ? 900 : 300) - d });
-      }
+      if (d == null || d >= hero.hp) continue;
+      kind = "enemy"; cost = d;
     } else if (c.isBreak) {
       const picks = (w.tools && (w.tools.pickaxe || w.tools.pick)) || 0;
-      if (picks > 0) cands.push({ idx: fi, kind: "wall", id: c.id, cost: 0, score: 450 });
+      if (picks <= 0) continue;
+      kind = "wall";
     } else if (c.keys && c.keys.length) {
       const kk = c.keys[0];
-      const have = (w.keys && (w.keys[kk] || 0)) || 0;
-      if (have > 0) cands.push({ idx: fi, kind: "door", id: c.id, cost: 0, score: 500 });
-    }
+      if (((w.keys && (w.keys[kk] || 0)) || 0) <= 0) continue;
+      kind = "door";
+    } else continue;
+    const g = regionOf(fi);
+    const gainItems = g.items - base.items;
+    const gainCells = g.cells - base.cells;
+    const score = gainItems * 5 + gainCells * 0.5 - cost;
+    cands.push({ idx: fi, kind, id: c.id, cost, gainCells, gainItems, score });
   }
   if (!cands.length) {
     // 还有炸弹就炸开一道口子（引擎的 useItem 需要先站到旁边）
