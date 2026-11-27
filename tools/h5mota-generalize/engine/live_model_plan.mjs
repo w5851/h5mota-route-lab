@@ -208,8 +208,35 @@ for (let round = 0; round < 60 && !win; round++) {
     continue;
   }
   const chain = reconstructPath(res.best);
-  // 飞行步（via = -1）：走到"镜像格为空"的位置再用 centerFly
+  // 飞行步（via = -1）：先保证背包里真的有一个 centerFly，再走到"镜像格为空"的位置用掉
   if (chain.length && chain[0].via === -1) {
+    // 背包里没有飞行器 -> 先去捡一个（模型是"进入组件即拿到该组件道具"，执行器必须真去捡）
+    let haveFly = (rt.items && rt.items.tools && rt.items.tools.centerFly) || 0;
+    if (!haveFly) {
+      const W0 = rt.W, H0 = rt.H;
+      const pass0 = rt.cells.map((c) => !c.noPass && !c.isArrow);
+      const from0 = rt.hero.loc.y * W0 + rt.hero.loc.x;
+      pass0[from0] = true;
+      let bestP = null;
+      for (let i = 0; i < rt.cells.length; i++) {
+        if (rt.cells[i].cls !== "items" || rt.cells[i].id !== "centerFly" || !pass0[i]) continue;
+        const p0 = bfs(pass0, W0, H0, from0, i);
+        if (p0 && (!bestP || p0.length < bestP.length)) bestP = p0;
+      }
+      if (bestP) {
+        for (let i = 1; i < bestP.length; i++) {
+          const a = bestP[i - 1], b2 = bestP[i];
+          const dd0 = b2 === a + 1 ? "right" : b2 === a - 1 ? "left" : b2 === a + W0 ? "down" : "up";
+          await moveStep(page, dd0);
+          await page.waitForTimeout(55);
+        }
+        const stF = await getState(page);
+        console.log(`   [拿走飞行器] hp=${stF.hp}`);
+        continue; // 下一轮重新规划（此时 fly>0，模型会给同一条飞行步）
+      }
+      console.log("[stop] 找不到可捡的 centerFly");
+      break;
+    }
     const W1 = rt.W, H1 = rt.H;
     const pass1 = rt.cells.map((c) => !c.noPass && !c.isArrow);
     const from1 = rt.hero.loc.y * W1 + rt.hero.loc.x;
