@@ -32,14 +32,16 @@ const dump = await page.evaluate(() => {
       });
     }
   }
-  const itemEffects = {};
+  const bigW = core.bigmap ? core.bigmap.width : W;
+      const bigH = core.bigmap ? core.bigmap.height : H;
+      const itemEffects = {};
   for (const [iid, it] of Object.entries(core.material.items || {})) {
     if (it && it.itemEffect) itemEffects[iid] = String(it.itemEffect);
   }
   const ratio = core.status.thisMap ? core.status.thisMap.ratio : 1;
   const values = core.values || {};
   return {
-    floorId: fid, W, H, cells, itemEffects, ratio, values,
+    floorId: fid, W, H, bigW, bigH, cells, itemEffects, ratio, values,
     hero: { hp: core.status.hero.hp, atk: core.status.hero.atk, def: core.status.hero.def, mdef: core.status.hero.mdef || 0, loc: { x: core.getHeroLoc("x"), y: core.getHeroLoc("y") } },
     items: { keys: core.status.hero.items.keys, tools: core.status.hero.items.tools },
     startText: null,

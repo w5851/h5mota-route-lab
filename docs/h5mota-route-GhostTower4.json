@@ -1,0 +1,61 @@
+{
+ "tower": "GhostTower4",
+ "modelHp": 518,
+ "bossCell": 111,
+ "bossId": "frostBat",
+ "steps": [
+  {
+   "kind": "fly",
+   "comp": 2
+  },
+  {
+   "x": 10,
+   "y": 8,
+   "kind": "door",
+   "id": "yellowDoor",
+   "bombed": false
+  },
+  {
+   "x": 4,
+   "y": 0,
+   "kind": "enemy",
+   "id": "redSlime",
+   "bombed": false
+  },
+  {
+   "x": 2,
+   "y": 10,
+   "kind": "enemy",
+   "id": "E369",
+   "bombed": false
+  },
+  {
+   "x": 5,
+   "y": 10,
+   "kind": "enemy",
+   "id": "rock",
+   "bombed": false
+  },
+  {
+   "x": 5,
+   "y": 8,
+   "kind": "door",
+   "id": "yellowDoor",
+   "bombed": false
+  },
+  {
+   "x": 4,
+   "y": 8,
+   "kind": "wall",
+   "id": "autotile",
+   "bombed": false
+  },
+  {
+   "x": 4,
+   "y": 7,
+   "kind": "enemy",
+   "id": "E369",
+   "bombed": false
+  }
+ ]
+}

@@ -37,6 +37,8 @@ for (const name of names) {
           winAfter: !!(ev && ev.afterBattle && /win/.test(JSON.stringify(ev.afterBattle))),
         });
       }
+      const bigW = core.bigmap ? core.bigmap.width : W;
+      const bigH = core.bigmap ? core.bigmap.height : H;
       const itemEffects = {};
       for (const [iid, it] of Object.entries(core.material.items || {})) {
         if (it && it.itemEffect) itemEffects[iid] = String(it.itemEffect);
@@ -46,7 +48,7 @@ for (const name of names) {
       const afterBattleCells = Object.keys(abMap);
       const winCells = afterBattleCells.filter((k) => /win/.test(JSON.stringify(abMap[k])));
       return {
-        floorId: fid, W, H, cells, itemEffects,
+        floorId: fid, W, H, bigW, bigH, cells, itemEffects,
         eventCells: Object.keys(F.events || {}),
         afterBattleCells, winCells,
         ratio: core.status.thisMap ? core.status.thisMap.ratio : 1,

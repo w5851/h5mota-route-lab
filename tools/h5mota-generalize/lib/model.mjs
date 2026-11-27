@@ -223,6 +223,31 @@ export function buildModel(name, opts = {}) {
   const keyHp = { redPotion: values.redPotion, bluePotion: values.bluePotion, yellowPotion: values.yellowPotion, greenPotion: values.greenPotion };
   const gem = { redGem: values.redGem, blueGem: values.blueGem, greenGem: values.greenGem };
 
+  // centerFly（对称飞行）：目标是 **bigmap** 的镜像格（不是当前层尺寸！），
+  // 且引擎的 canUseItemEffect 要求目标格完全没有方块（getBlockId == null）。
+  const flyTo = new Map();
+  {
+    const bigW = (runtimeSnap && runtimeSnap.bigW) || W;
+    const bigH = (runtimeSnap && runtimeSnap.bigH) || H;
+    let hasFly = !!(hero.items && hero.items.tools && hero.items.tools.centerFly);
+    if (!hasFly) for (let i = 0; i < N; i++) if (cells[i].type === "item" && cells[i].id === "centerFly") { hasFly = true; break; }
+    if (hasFly) {
+      for (let i = 0; i < N; i++) {
+        const c1 = comp[i];
+        if (c1 < 0) continue;
+        const x = i % W, y = (i / W) | 0;
+        const tx = bigW - 1 - x, ty = bigH - 1 - y;
+        if (tx < 0 || ty < 0 || tx >= W || ty >= H) continue;
+        const j = ty * W + tx;
+        if (!(cells[j].id === "" && cells[j].cls === "")) continue; // 必须完全空格
+        const c2 = comp[j];
+        if (c2 < 0 || c2 === c1) continue;
+        if (!flyTo.has(c1)) flyTo.set(c1, new Set());
+        flyTo.get(c1).add(c2);
+      }
+    }
+  }
+
   // 通用道具效果：直接从引擎的 itemEffect 源码里跑出增量（剑/盾/超级药水/自定义书都能覆盖）
   // 注意 greenGem 加的是 **mdef** 而不是 def，greenGem 加错了会让模型凭空多防御。
   const itemFx = {};
@@ -244,7 +269,7 @@ export function buildModel(name, opts = {}) {
   return {
     name, W, H, N, cells, values, hero, table, nComp, comp, compCells, compItems, compBlockers, blockers, blockerAt, startComp,
     isBlocker, isFree, initial,
-    keyHp, gem, itemFx,
+    keyHp, gem, itemFx, flyTo,
     boss: opts.bossCell != null ? opts.bossCell : null,
     applyItems(state, compIdx) {
       for (const it of compItems[compIdx]) {

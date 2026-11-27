@@ -143,6 +143,34 @@ export function astarRoute(model, opts = {}) {
       if (ok) reach.push(bi);
     }
 
+    // centerFly：从已开组件飞到对称组件（消耗 1 个飞行器）
+    if (st.fly > 0 && model.flyTo && model.flyTo.size) {
+      for (let c1 = 0; c1 < model.nComp; c1++) {
+        if (((st.compMask >> BigInt(c1)) & 1n) === 0n) continue;
+        const tg = model.flyTo.get(c1);
+        if (!tg) continue;
+        for (const c2 of tg) {
+          if (((st.compMask >> BigInt(c2)) & 1n) === 1n) continue;
+          const ns = Object.assign({}, st);
+          ns.fly = st.fly - 1;
+          ns.compMask = st.compMask | (1n << BigInt(c2));
+          model.applyItems(ns, c2);
+          if (ns.hp <= 0) continue;
+          ns.depth = st.depth + 1;
+          ns.parent = st;
+          ns.via = -1;
+          ns.flyComp = c2;
+          const k = keyOf(ns);
+          const prev = seen.get(k);
+          if (prev && prev.dmg <= ns.dmg && prev.hp >= ns.hp) continue;
+          seen.set(k, { dmg: ns.dmg, hp: ns.hp });
+          ns.f = ns.dmg + heuristic(ns);
+          states.push(ns);
+          heap.push(ns);
+        }
+      }
+    }
+
     for (const bi of reach) {
       const b = model.blockers[bi];
       if (bi === bossBi) {

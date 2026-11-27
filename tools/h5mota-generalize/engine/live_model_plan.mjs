@@ -53,7 +53,10 @@ async function dumpRT() {
       });
     }
     return {
-      floorId: fid, W, H, cells,
+      floorId: fid, W, H,
+    bigW: core.bigmap ? core.bigmap.width : W,
+    bigH: core.bigmap ? core.bigmap.height : H,
+    cells,
       ratio: core.status.thisMap ? core.status.thisMap.ratio : 1,
       values: core.values || {},
       hero: { hp: core.status.hero.hp, atk: core.status.hero.atk, def: core.status.hero.def, mdef: core.status.hero.mdef || 0, loc: { x: core.getHeroLoc("x"), y: core.getHeroLoc("y") } },

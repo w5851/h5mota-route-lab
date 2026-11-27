@@ -38,7 +38,7 @@ const dump = () => page.evaluate(() => {
     const b = core.getBlock(x, y); const ev = b && b.event;
     cells.push({ x, y, id: ev ? ev.id : "", cls: ev ? ev.cls : "", noPass: core.noPass(x, y), isArrow: !!(ev && /^arrow/i.test(ev.id)), canBreak: !!(ev && ev.canBreak), keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null });
   }
-  return { W, H, cells, hero: { x: core.getHeroLoc("x"), y: core.getHeroLoc("y"), hp: core.status.hero.hp, atk: core.status.hero.atk, def: core.status.hero.def }, win: !!core.status.gameOver && core.status.hero.hp > 0, over: !!core.status.gameOver, items: core.status.hero.items };
+  return { W, H, bigW: core.bigmap ? core.bigmap.width : W, bigH: core.bigmap ? core.bigmap.height : H, cells, hero: { x: core.getHeroLoc("x"), y: core.getHeroLoc("y"), hp: core.status.hero.hp, atk: core.status.hero.atk, def: core.status.hero.def }, win: !!core.status.gameOver && core.status.hero.hp > 0, over: !!core.status.gameOver, items: core.status.hero.items };
 });
 
 function bfs(pass, W, H, from, to) {
@@ -127,8 +127,41 @@ await pickupReachable();
 
 // 先走到 boss 旁边，最后再打；这里按 route 顺序
 for (const step of route.steps) {
-  const d = await dump();
-  if (d.win || d.over) break;
+  const d0 = await dump();
+  if (d0.win || d0.over) break;
+  // centerFly：走到"镜像格是空位"的格子上，再用道具
+  if (step.kind === "fly") {
+    const pass0 = d0.cells.map((c) => !c.noPass && !c.isArrow);
+    const from0 = d0.hero.y * d0.W + d0.hero.x;
+    pass0[from0] = true;
+    // 找可达且镜像为空格的位置
+    const seen0 = new Set([from0]); const q0 = [from0]; let pick = null;
+    while (q0.length) {
+      const cur = q0.shift();
+      const x = cur % d0.W, y = (cur / d0.W) | 0;
+      const tx = d0.bigW - 1 - x, ty = d0.bigH - 1 - y;
+      if (tx >= 0 && ty >= 0 && tx < d0.W && ty < d0.H) {
+        const j = ty * d0.W + tx;
+        if (d0.cells[j].id === "" && d0.cells[j].cls === "") { pick = cur; break; }
+      }
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= d0.W || ny >= d0.H) continue;
+        const ni = ny * d0.W + nx;
+        if (seen0.has(ni) || !pass0[ni]) continue;
+        seen0.add(ni); q0.push(ni);
+      }
+    }
+    if (pick == null) { console.log("[skip] 找不到可飞行的位置"); continue; }
+    if (!(await goToCell(pick))) { console.log("[skip] 走不到飞行点"); continue; }
+    const before = await dump();
+    await page.evaluate(() => { try { core.useItem("centerFly"); } catch (e) {} });
+    await page.waitForTimeout(900);
+    const after = await dump();
+    console.log(`  fly (${before.hero.x},${before.hero.y}) -> (${after.hero.x},${after.hero.y})`);
+    continue;
+  }
+  const d = d0;
   const target = step.y * d.W + step.x;
   // 找一个可站的相邻格
   let stand = null;
