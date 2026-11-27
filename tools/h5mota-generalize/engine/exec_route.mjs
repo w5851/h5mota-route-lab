@@ -8,6 +8,16 @@ import { moveStep } from "./replay_lib.mjs";
 const WORK = process.env.H5MOTA_WORK || ".";
 const name = process.argv[2];
 const LOGF = path.join(WORK, "exec_" + name + ".log");
+// 单实例锁（同上）
+const LOCK = path.join(WORK, `lock_${name}.pid`);
+if (fs.existsSync(LOCK)) {
+  const pid = Number(fs.readFileSync(LOCK, "utf8")) || 0;
+  let alive = false;
+  try { process.kill(pid, 0); alive = true; } catch (e) { alive = false; }
+  if (alive) { console.log(`[abort] ${name} 已有进程在跑 pid=${pid}`); process.exit(1); }
+}
+fs.writeFileSync(LOCK, String(process.pid), "utf8");
+process.on("exit", () => { try { fs.unlinkSync(LOCK); } catch (e) {} });
 fs.writeFileSync(LOGF, "", "utf8");
 const cLog = console.log;
 console.log = (...a) => { const l = a.join(" "); cLog(l); fs.appendFileSync(LOGF, l + "\n", "utf8"); };
@@ -26,7 +36,7 @@ const dump = () => page.evaluate(() => {
   const cells = [];
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const b = core.getBlock(x, y); const ev = b && b.event;
-    cells.push({ x, y, id: ev ? ev.id : "", cls: ev ? ev.cls : "", noPass: core.noPass(x, y), canBreak: !!(ev && ev.canBreak), keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null });
+    cells.push({ x, y, id: ev ? ev.id : "", cls: ev ? ev.cls : "", noPass: core.noPass(x, y), isArrow: !!(ev && /^arrow/i.test(ev.id)), canBreak: !!(ev && ev.canBreak), keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null });
   }
   return { W, H, cells, hero: { x: core.getHeroLoc("x"), y: core.getHeroLoc("y"), hp: core.status.hero.hp, atk: core.status.hero.atk, def: core.status.hero.def }, win: !!core.status.gameOver && core.status.hero.hp > 0, over: !!core.status.gameOver, items: core.status.hero.items };
 });
@@ -64,10 +74,11 @@ async function settle(hpBefore) {
 async function goToCell(target, allowTarget = false) {
   const d = await dump();
   const W = d.W, H = d.H;
-  const pass = d.cells.map((c) => !c.noPass);
+  const pass = d.cells.map((c) => !c.noPass && !c.isArrow); // 箭头是一向的传送带，踩上去就走不回来
   const from = d.hero.y * W + d.hero.x;
   if (from < 0 || from >= pass.length) return false;
   pass[from] = true; // 英雄脚下永远可站
+  pass[target] = true; // 目标格允许是箭头/门
   const p = bfs(pass, W, H, from, target);
   if (!p) {
     console.log(`   [dbg] 走不到 target=${target % W},${(target / W) | 0} from=${d.hero.x},${d.hero.y}`);
@@ -87,8 +98,10 @@ async function pickupReachable() {
   for (let t = 0; t < 25; t++) {
     const d = await dump();
     const W = d.W, H = d.H;
-    const pass = d.cells.map((c) => !c.noPass);
+    const pass = d.cells.map((c) => !c.noPass && !c.isArrow);
     const pos = d.hero.y * W + d.hero.x;
+    if (pos < 0 || pos >= pass.length) return;
+    pass[pos] = true;
     let bestPath = null;
     for (let i = 0; i < d.cells.length; i++) {
       if (d.cells[i].cls !== "items" || !pass[i]) continue;

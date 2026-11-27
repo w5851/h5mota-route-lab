@@ -7,13 +7,23 @@ import { launch, openTower, startGame, getState } from "./driver.mjs";
 import { moveStep } from "./replay_lib.mjs";
 
 const WORK = process.env.H5MOTA_WORK || ".";
-const LIB = new URL("../lib/", import.meta.url).href;
+const LIB = "../lib/";
 const { buildModel } = await import(LIB + "model.mjs");
 const { astarRoute, reconstructPath } = await import(LIB + "astar.mjs");
 
 const name = process.argv[2];
 const bx = Number(process.argv[3]), by = Number(process.argv[4]);
 const LOGF = path.join(WORK, "livemodel_" + name + ".log");
+// 单实例锁：并发跑两个规划器会各开一个浏览器写同一个日志，看起来像"游戏自己重开"
+const LOCK = path.join(WORK, `lock_${name}.pid`);
+if (fs.existsSync(LOCK)) {
+  const pid = Number(fs.readFileSync(LOCK, "utf8")) || 0;
+  let alive = false;
+  try { process.kill(pid, 0); alive = true; } catch (e) { alive = false; }
+  if (alive) { console.log(`[abort] ${name} 已有进程在跑 pid=${pid}`); process.exit(1); }
+}
+fs.writeFileSync(LOCK, String(process.pid), "utf8");
+process.on("exit", () => { try { fs.unlinkSync(LOCK); } catch (e) {} });
 fs.writeFileSync(LOGF, "", "utf8");
 const cLog = console.log;
 console.log = (...a) => { const l = a.join(" "); cLog(l); fs.appendFileSync(LOGF, l + "\n", "utf8"); };
@@ -38,6 +48,7 @@ async function dumpRT() {
         x, y, id: ev ? ev.id : "", cls: ev ? ev.cls : "",
         noPass: core.noPass(x, y),
         canBreak: !!(ev && ev.canBreak),
+        isArrow: !!(ev && /^arrow/i.test(ev.id)),
         keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null,
       });
     }
@@ -85,15 +96,20 @@ async function settle(hpBefore) {
   return getState(page);
 }
 
-// 先把当前可达的道具全部捡掉（钥匙在后方的塔很常见，不捡就开不了门）
+// 只捡"模型认为开局就属于起始组件"的道具（乱捡会掉进单向箭头/死角，整局报废）
 async function pickupReachable() {
+  const rt0 = await dumpRT();
+  const m0 = buildModel(name, { runtimeDump: rt0 });
+  const allowed = new Set((m0.compItems[m0.startComp] || []).map((it) => it.cell));
   for (let t = 0; t < 25; t++) {
     const rt = await dumpRT();
     const W = rt.W, H = rt.H;
-    const pass = rt.cells.map((c) => !c.noPass);
+    const pass = rt.cells.map((c) => !c.noPass && !c.isArrow);
     const pos = rt.hero.loc.y * W + rt.hero.loc.x;
+    if (pos < 0 || pos >= pass.length) return;
+    pass[pos] = true;
     const items = [];
-    for (let i = 0; i < rt.cells.length; i++) if (rt.cells[i].cls === "items" && pass[i]) items.push(i);
+    for (let i = 0; i < rt.cells.length; i++) if (rt.cells[i].cls === "items" && pass[i] && allowed.has(i)) items.push(i);
     let best = null, bestPath = null;
     for (const it of items) {
       const p2 = bfs(pass, W, H, pos, it);
@@ -112,12 +128,17 @@ async function pickupReachable() {
 }
 
 let win = false;
+// 开局只捡一次：模型的"进入组件即拿到该组件全部道具"需要这里兜底，
+// 但每轮都捡会非常慢（而且会把人带进危险区）。
+if (process.env.NO_PICKUP !== "1") await pickupReachable();
 for (let round = 0; round < 60 && !win; round++) {
-  if (process.env.NO_PICKUP !== "1") await pickupReachable();
   const rt = await dumpRT();
   if (rt.win) { win = true; break; }
+  // 英雄阵亡时必须立刻停：否则回车会被当成"重新开始"，整局重开、后面全是假数据
+  if (rt.over) { console.log("[STOP] 英雄阵亡 gameOver"); break; }
   const model = buildModel(name, { runtimeDump: rt });
   const W = model.W, H = model.H;
+  if (process.env.DBG === "1") console.log(`[dbg] hero=${rt.hero.loc.x},${rt.hero.loc.y} startComp=${model.startComp} comps=${model.nComp} hp=${rt.hero.hp} atk=${rt.hero.atk} def=${rt.hero.def}`);
   const bossCell = by * W + bx;
   if (model.blockerAt.get(bossCell) == null) { console.log("[STOP] 当前快照里 boss 不是 blocker"); break; }
   const res = astarRoute(model, { bossCell, maxPops: 400000, deadlineMs: Number(process.env.PLAN_MS || 2500), log: () => {} });
@@ -187,7 +208,7 @@ for (let round = 0; round < 60 && !win; round++) {
   console.log(`[plan ${round + 1}] hp=${rt.hero.hp} 模型终局=${res.best.finalHp} 下一步=${first.kind}:${first.id}(${first.x},${first.y})${isBoss ? " [BOSS]" : ""}`);
 
   // 走到它旁边
-  const passGrid = rt.cells.map((c) => !c.noPass);
+  const passGrid = rt.cells.map((c) => !c.noPass && !c.isArrow);
   const pos = rt.hero.loc.y * W + rt.hero.loc.x;
   let stand = null, path2 = null;
   for (const [dx, dy] of DIRS) {

@@ -33,6 +33,7 @@ for (const name of names) {
           canPass: !!(ev && ev.canPass),
           keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null,
           trigger: ev ? ev.trigger : null,
+          isArrow: !!(ev && /^arrow/i.test(ev.id)),
           winAfter: !!(ev && ev.afterBattle && /win/.test(JSON.stringify(ev.afterBattle))),
         });
       }
