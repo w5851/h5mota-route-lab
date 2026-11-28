@@ -1,0 +1,90 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { battleDamage, loadQiyue, simulateKeys, zoneDamageMap, shengji } from "../lib/qiyue.mjs";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const work = process.env.H5MOTA_WORK || join(repoRoot, "target", "ds-work");
+const claims = join(repoRoot, "target", "claims");
+const runtimePath = join(claims, "qiyue-counter-20261128-a", "runtime_qiyuehuoshan.json");
+const probePath = join(claims, "qiyue-counter-20261128-a", "counter-probe.json");
+const projectDir = join(work, "towers", "qiyuehuoshan");
+const dmgPath = join(work, "dmg_qiyue.json");
+const haveAll = existsSync(runtimePath) && existsSync(probePath) && existsSync(dmgPath);
+const load = haveAll ? loadQiyue({ runtimePath, projectDir }) : null;
+
+// plugins.js shengji(): five counting events fold into one 火山 level.
+test("five counting events raise 火山 once and reset the counter", () => {
+  const state = { cishu: 0, huoshan: 0 };
+  for (let i = 1; i <= 4; i++) { shengji(state); assert.equal(state.cishu, i); assert.equal(state.huoshan, 0); }
+  shengji(state);
+  assert.equal(state.cishu, 0);
+  assert.equal(state.huoshan, 1);
+});
+
+// functions.js updateCheckBlock(): range = enemy.range + huoshan, square zone, value 2 for E300.
+test("普通领域 damage grows with 火山 and spreads one ring further", { skip: !haveAll && "no qiyuehuoshan snapshot" }, () => {
+  const at0 = zoneDamageMap(load, 0);
+  assert.deepEqual(Object.fromEntries([...at0.entries()].sort()), {
+    "6,6": 2, "6,7": 2, "6,8": 2, "7,6": 2, "7,8": 2, "8,6": 2, "8,7": 2, "8,8": 2,
+  }, "huoshan 0: only the 8 cells touching E300, (0-1+2)*2 = 2 each");
+  const at1 = zoneDamageMap(load, 1);
+  assert.equal(at1.size, 24, "huoshan 1: range 2 square = 24 cells");
+  assert.equal(at1.get("6,6"), 4, "ring one: (1-1+2)*2");
+  assert.equal(at1.get("5,5"), 2, "ring two: (1-2+2)*2");
+  assert.equal(at1.get("7,7"), undefined, "the boss cell itself is never charged");
+});
+
+// The engine damage table is an export of core.enemys.getDamageInfo on the live floor (atk/def 10..26
+// step 2). Reproducing it means the battle input is compatible; a mismatch means the formula port is wrong.
+test("battle damage reproduces the engine's damage table", { skip: !haveAll && "no qiyuehuoshan damage table" }, () => {
+  const table = JSON.parse(JSON.parse(readFileSync(dmgPath, "utf8")).result);
+  let checked = 0;
+  for (const row of table.rows) {
+    const enemy = load.enemys[row.id];
+    assert.ok(enemy, "enemy " + row.id + " exists");
+    for (const [pair, expected] of Object.entries(row.dmg)) {
+      const [atk, def] = pair.split("/").map(Number);
+      const got = battleDamage(enemy, { hp: 500, atk, def, mdef: 0 }, load.values);
+      // The engine encodes "cannot win" (no damage break) as null in this export.
+      if (got == null) {
+        assert.ok(expected == null || expected < 0,
+          `${row.id} at ${pair}: model cannot win but engine says ${expected}`);
+        continue;
+      }
+      assert.ok(expected != null, `${row.id} at ${pair}: model says ${got.damage} but engine says unwinnable`);
+      assert.equal(got.damage, expected, `${row.id} at atk=${atk} def=${def}`);
+      checked++;
+    }
+  }
+  assert.ok(checked > 500, "expected the whole grid, got " + checked);
+});
+
+// The recorded probe is the ground truth for counting + aura charging: 9 keys, 5 counting events,
+// 火山 0→1, and the aura charge that lands on the blue potion step.
+test("the model replays the recorded probe step by step", { skip: !haveAll && "no qiyuehuoshan probe" }, () => {
+  const probe = JSON.parse(readFileSync(probePath, "utf8"));
+  const sim = simulateKeys(load, probe.keys);
+  assert.deepEqual(sim.unsupported, [], "the recorded keys are all statically modellable");
+  assert.equal(sim.steps.length, probe.steps.length, "one model step per recorded key");
+  sim.steps.forEach((step, i) => {
+    const engine = probe.steps[i].after;
+    const at = `step ${i} (${step.key})`;
+    assert.deepEqual([step.after.x, step.after.y], [engine.x, engine.y], `${at}: position`);
+    assert.equal(step.after.hp, engine.hp, `${at}: hp`);
+    assert.equal(step.after.money, engine.money, `${at}: money`);
+    assert.equal(step.after.cishu, engine.cishu, `${at}: cishu`);
+    assert.equal(step.after.huoshan, engine.huoshan, `${at}: huoshan`);
+    assert.deepEqual(step.after.tools, engine.tools, `${at}: tools`);
+    assert.deepEqual(step.zone, Object.fromEntries(Object.entries(engine.zone).sort()), `${at}: zone damage map`);
+  });
+  // Spot-check the two facts that the counting state exists for: the 5th event raises 火山, and the
+  // aura charge is what separates the model's HP from a plain potion sum.
+  const fifth = sim.steps.find((s) => s.index === 7);
+  assert.equal(fifth.after.huoshan, 1, "the 5th counting event raises 火山");
+  assert.equal(fifth.after.cishu, 0, "and resets the counter");
+  const auraStep = sim.steps.find((s) => s.index === 8);
+  assert.equal(auraStep.auraDamage, 2, "stepping onto (7,9) charges the 2 damage E300's zone shows there");
+});

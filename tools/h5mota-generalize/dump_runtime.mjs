@@ -98,32 +98,59 @@ const dump = await page.evaluate((staticMaps) => {
   const fid = core.status.floorId, F = core.floors[fid];
   const H = F.map.length, W = F.map[0].length;
   const cells = [];
-  let runtimeMapOk = false;
-  try {
-    const sm = core.status.maps && core.status.maps[fid];
-    runtimeMapOk = !!(sm && sm.map && sm.map.length && sm.map[0] && sm.map[0].length);
-  } catch (e) {}
+  // 2.8 keeps a number map (`sm.map`) next to the block list; 2.7 ("Ver 2.7", e.g. qiyuehuoshan) has
+  // only `sm.blocks`. Read the live block list, because it holds the post-event state (items already
+  // picked up, doors already opened) and the authored passability flags.
+  let sm = null;
+  try { sm = core.status.maps && core.status.maps[fid]; } catch (e) {}
+  const liveBlocks = !!(sm && Array.isArray(sm.blocks));
+  const byXY = new Map();
+  if (liveBlocks) for (const b of sm.blocks) byXY.set(b.x + "," + b.y, b);
+  // Every event that sits on a cell (background tile first, then the event layer). Towers like
+  // qiyuehuoshan put items on top of lava, and only the stack tells passability apart from the pickup.
+  const stackXY = new Map();
+  if (liveBlocks) for (const b of sm.blocks) {
+    const k = b.x + "," + b.y;
+    if (!stackXY.has(k)) stackXY.set(k, []);
+    stackXY.get(k).push({ id: b.event?.id ?? "", cls: b.event?.cls ?? "", noPass: b.event?.noPass,
+      trigger: b.event?.trigger ?? null });
+  }
+  // 2.7's getBlock returns {index, block}; 2.8 returns {x, y, event}. Never rely on one shape.
+  const liveEventAt = (x, y) => {
+    const live = byXY.get(x + "," + y);
+    if (live && live.event) return live.event;
+    try {
+      const b = core.getBlock(x, y);
+      return (b && (b.event || (b.block && b.block.event))) || null;
+    } catch (e) { return null; }
+  };
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
-      let ev = null;
-      if (runtimeMapOk) {
-        const b = core.getBlock(x, y);
-        ev = b && b.event;
-      }
+      let ev = liveBlocks ? liveEventAt(x, y) : null;
       if (!ev) {
         const n = F.map[y][x];
         ev = n ? (staticMaps?.[String(n)] ?? staticMaps?.[n] ?? null) : null;
       }
       const fallbackNoPass = ev ? ev.canPass !== true : true;
+      // The engine derives passability in maps._addEvent: an event without an explicit noPass flag is
+      // passable exactly when it is an item (`cls === "items"`), everything else defaults to solid.
+      const derivedNoPass = ev ? (ev.noPass == null ? ev.cls !== "items" : !!ev.noPass) : false;
+      const engineNoPass = (() => { try { return core.noPass ? core.noPass(x, y) : null; } catch (e) { return null; } })();
+      const noPass = liveBlocks ? derivedNoPass
+        : (engineNoPass != null ? !!engineNoPass : fallbackNoPass);
       cells.push({
         x, y,
         id: ev ? ev.id : "",
         cls: ev ? ev.cls : "",
         // Keep the live event object for project-specific hazards and shop/NPC triggers.
         eventData: ev ? { trigger: ev.trigger ?? null, canBreak: !!ev.canBreak, keys: ev.doorInfo?.keys ? Object.keys(ev.doorInfo.keys) : null } : null,
-        noPass: runtimeMapOk ? core.noPass(x, y) : fallbackNoPass,
+        noPass,
+        noPassSource: liveBlocks ? "live-block+engine-default" : "core.noPass",
+        engineNoPass,
+        live: !!(liveBlocks && byXY.has(x + "," + y)),
+        stack: liveBlocks ? (stackXY.get(x + "," + y) || []) : null,
         canBreak: !!(ev && ev.canBreak),
-        empty: runtimeMapOk && core.getBlockId ? (core.getBlockId(x, y) == null) : !ev,
+        empty: !ev,
         canPass: !!(ev && ev.canPass),
         keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null,
         winAfter: !!(ev && ev.afterBattle && /win/.test(JSON.stringify(ev.afterBattle))),

@@ -1,0 +1,255 @@
+// 七月火山（qiyuehuoshan, Ver 2.7）的第一层动态状态：cishu mod 5 → huoshan，以及 E300 的普通领域伤害。
+//
+// 规则来源（都在塔工程里，不是猜的）：
+//   plugins.js  shengji(): cishu += 1; cishu == 5 → cishu = 0, huoshan += 1
+//   functions.js afterBattle / afterOpenDoor / afterGetItem 各调一次 shengji()（战斗、开门、取物计一次）
+//   functions.js updateCheckBlock(): 领域范围 range = (enemy.range + huoshan) || 1，格内伤害
+//     += (huoshan - max(|dx|,|dy|) + 2) * enemy.value，zoneSquare 决定方形还是十字
+//   libs.min.js checkBlock(): 勇士每踏上一格，扣该格的 checkBlock.damage；伤害 >= 当前 HP 时引擎拒绝进入
+//   functions.js getDamageInfo(): 战斗伤害 = init + (turn-1)*per + turn*counter - mdef
+//
+// 这一层只解决“计数”和“领域”两件事。商店、跳跃靴、岩浆、脚本事件一律走 unsupported 缺口，绝不
+// 用静态高分冒充路线。
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const readEval = (file) => {
+  const src = readFileSync(file, "utf8");
+  const body = src.slice(src.indexOf("=") + 1).trim().replace(/;\s*$/, "");
+  return new Function(`return (${body})`)();
+};
+
+const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const OPPOSITE = { up: "down", down: "up", left: "right", right: "left" };
+
+// 2.7 的 special 是单值枚举，不是位掩码：core.enemys.hasSpecial(a,b) 对数字直接 a === b。
+const hasSpecial = (special, wanted) => {
+  if (special == null) return false;
+  if (Array.isArray(special)) return special.map(Number).includes(Number(wanted));
+  if (typeof special === "string") return Number(special) === Number(wanted);
+  return Number(special) === Number(wanted);
+};
+
+// functions.js getEnemyInfo()：坚固(3) 把怪物防御抬到 hero_atk-1，模仿(10) 直接抄勇者攻防。
+const enemyInfo = (enemy, hero) => {
+  const mon = { hp: enemy.hp, atk: enemy.atk, def: enemy.def };
+  if (hasSpecial(enemy.special, 10)) { mon.atk = hero.atk; mon.def = hero.def; }
+  if (hasSpecial(enemy.special, 3) && mon.def < hero.atk - 1) mon.def = hero.atk - 1;
+  return mon;
+};
+
+export function loadQiyue({ runtimePath, projectDir }) {
+  const dump = JSON.parse(readFileSync(runtimePath, "utf8"));
+  const enemys = readEval(join(projectDir, "enemys.js"));
+  const itemsJs = readEval(join(projectDir, "items.js"));
+  const data = readEval(join(projectDir, "data.js"));
+  const W = dump.W, H = dump.H;
+  const at = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? null : dump.cells[y * W + x]);
+  return {
+    tower: dump.name || dump.tower, version: dump.version, hard: dump.hard, floorId: dump.floorId,
+    W, H, at, cells: dump.cells,
+    values: { ...(data.values || {}), ...(dump.values || {}) },
+    enemys,
+    itemEffect: itemsJs.itemEffect || {},
+    afterBattle: dump.afterBattle || {},
+    initial: {
+      hp: dump.hero.hp, atk: dump.hero.atk, def: dump.hero.def, mdef: dump.hero.mdef || 0,
+      money: data.firstData.hero.money ?? 0,
+      keys: { ...(dump.items.keys || {}) },
+      tools: { ...(dump.items.tools || {}) },
+      loc: { x: dump.hero.loc.x, y: dump.hero.loc.y },
+      cishu: 0, huoshan: 0,
+    },
+  };
+}
+
+// plugins.js shengji(): 每次战斗 / 开门 / 取物计一次；满 5 次归零并把 huoshan 加一。
+export function shengji(state) {
+  state.cishu += 1;
+  if (state.cishu === 5) { state.cishu = 0; state.huoshan += 1; }
+  return state;
+}
+
+// functions.js getDamageInfo() 的移植（不含支援怪、技能、技能塔的 atk 翻倍）。
+export function battleDamage(enemy, hero, values) {
+  if (hasSpecial(enemy.special, 20) && !hero.items?.cross) return null;
+  const info = enemyInfo(enemy, hero);
+  let monHp = info.hp;
+  let init = 0;
+  const heroHp = Math.max(0, hero.hp), heroAtk = Math.max(0, hero.atk), heroDef = Math.max(0, hero.def);
+  const heroMdef = Math.max(0, hero.mdef || 0);
+  if (hasSpecial(enemy.special, 11)) {
+    const v = Math.floor(heroHp * (enemy.value || 0)) || 0;
+    if (enemy.add) monHp += v;
+    init += v;
+  }
+  let per = heroDef >= info.atk ? 0 : info.atk - heroDef;
+  if (hasSpecial(enemy.special, 2)) per = info.atk;              // 魔攻
+  if (per < 0) per = 0;
+  if (hasSpecial(enemy.special, 4)) per *= 2;
+  if (hasSpecial(enemy.special, 5)) per *= 3;
+  if (hasSpecial(enemy.special, 6)) per *= (enemy.n || 4);
+  let counter = 0;
+  if (hasSpecial(enemy.special, 8)) counter += Math.floor((values.counterAttack ?? 0.1) * heroAtk);
+  if (hasSpecial(enemy.special, 1)) init += per;                  // 先攻
+  if (hasSpecial(enemy.special, 7)) init += Math.floor((values.breakArmor ?? 0.9) * heroDef);
+  if (hasSpecial(enemy.special, 9)) init += Math.floor((values.purify ?? 3) * heroMdef);
+  const heroPer = Math.max(heroAtk - info.def, 0);
+  if (heroPer <= 0) return null;
+  const turn = Math.ceil(monHp / heroPer);
+  let damage = init + (turn - 1) * per + turn * counter - heroMdef;
+  if (damage < 0) damage = 0;
+  return { damage: Math.floor(damage), turn: Math.floor(turn), perDamage: Math.floor(per), initDamage: Math.floor(init) };
+}
+
+// functions.js updateCheckBlock()：普通领域（special 15）对全图每格的伤害。
+export function zoneDamageMap(load, huoshan) {
+  const damage = new Map();
+  for (const cell of load.cells) {
+    if (!cell.enemyId) continue;
+    const enemy = load.enemys[cell.enemyId];
+    if (!enemy || !hasSpecial(enemy.special, 15)) continue;
+    if (load.at(cell.x, cell.y)?.id !== cell.enemyId) continue;    // 已被打掉的怪不再产生领域
+    const range = (Number(enemy.range) || 0) + huoshan || 1;
+    const square = enemy.zoneSquare != null ? !!enemy.zoneSquare : false;
+    for (let dx = -range; dx <= range; dx++) {
+      for (let dy = -range; dy <= range; dy++) {
+        if (dx === 0 && dy === 0) continue;
+        const nx = cell.x + dx, ny = cell.y + dy;
+        if (nx < 0 || ny < 0 || nx >= load.W || ny >= load.H) continue;
+        if (!square && Math.abs(dx) + Math.abs(dy) > range) continue;
+        const loc = nx + "," + ny;
+        const value = (huoshan - Math.max(Math.abs(dx), Math.abs(dy)) + 2) * (enemy.value || 0);
+        damage.set(loc, (damage.get(loc) || 0) + value);
+      }
+    }
+  }
+  return damage;
+}
+
+const itemValue = (load, id) => {
+  const eff = String(load.itemEffect[id] || "");
+  // items.js: "core.status.hero.hp += core.values.greenPotion * ratio" / "core.status.hero.atk += 5"
+  const scaled = eff.match(/core\.status\.hero\.(\w+) \+= core\.values\.(\w+)/);
+  if (scaled) return { kind: scaled[1], amount: load.values[scaled[2]] ?? 0 };
+  const flat = eff.match(/core\.status\.hero\.(\w+) \+= (\d+)/);
+  if (flat) return { kind: flat[1], amount: Number(flat[2]) };
+  if (id === "coin") return { kind: "money", amount: 1 };
+  if (/Key$/.test(id)) return { kind: "key", key: id, amount: 1 };
+  return null;
+};
+
+// 只处理“可静态验证”的动作：走动、捡道具、战斗、钥匙门、跳跃靴商店。其余返回 unsupported 缺口。
+export function simulateKeys(load, keys, options = {}) {
+  // Work on a copy: pickups and opened doors change the map, and a second simulation must start clean.
+  const cells = load.cells.map((c) => ({ ...c }));
+  const at = (x, y) => (x < 0 || y < 0 || x >= load.W || y >= load.H ? null : cells[y * load.W + x]);
+  const world = { ...load, at, cells };
+  const state = { ...load.initial, keys: { ...load.initial.keys }, tools: { ...load.initial.tools },
+    loc: { ...load.initial.loc } };
+  const steps = [];
+  const unsupported = [];
+  let zone = zoneDamageMap(world, state.huoshan);
+  for (const [i, key] of keys.entries()) {
+    const before = snapshot(state);
+    if (!DIRS[key]) { unsupported.push({ index: i, key, reason: "not a direction" }); break; }
+    const [dx, dy] = DIRS[key];
+    const nx = state.loc.x + dx, ny = state.loc.y + dy;
+    const target = at(nx, ny);
+    const here = at(state.loc.x, state.loc.y);
+    // 箭头：站在箭头上只能顺着箭头走；逆着也进不去（与 神灯塔2 实测一致）
+    const arrowOf = (c) => {
+      if (!c || !c.cannotOut) return null;
+      const free = ["up", "down", "left", "right"].filter((d) => !c.cannotOut.includes(d));
+      return free.length === 1 ? free[0] : null;
+    };
+    if (arrowOf(here) && arrowOf(here) !== key) {
+      steps.push({ index: i, key, event: "turn-only", moved: false, note: "站在箭头上，方向不符",
+        before, after: snapshot(state), zone: zoneToObject(zone) });
+      continue;
+    }
+    if (!target) { unsupported.push({ index: i, key, reason: "out of map" }); break; }
+    if (target.id && arrowOf(target) && arrowOf(target) !== key) {
+      steps.push({ index: i, key, event: "blocked-by-arrow", moved: false,
+        before, after: snapshot(state), zone: zoneToObject(zone) });
+      continue;
+    }
+    let moved = false;
+    if (!target.id || !target.noPass) {
+      // 空地或可走过去捡的道具
+      state.loc = { x: nx, y: ny };
+      moved = true;
+      if (target.id && target.trigger === "getItem") {
+        const eff = itemValue(load, target.id);
+        if (!eff) { unsupported.push({ index: i, key, reason: `item ${target.id} has no static effect` }); break; }
+        if (eff.kind === "hp") state.hp += eff.amount;
+        else if (eff.kind === "atk") state.atk += eff.amount;
+        else if (eff.kind === "def") state.def += eff.amount;
+        else if (eff.kind === "mdef") state.mdef += eff.amount;
+        else if (eff.kind === "money") state.money += eff.amount;
+        else if (eff.kind === "key") state.keys[eff.key] = (state.keys[eff.key] || 0) + eff.amount;
+        target.id = "";                            // 捡走后该格变成空地
+        shengji(state);
+      }
+    } else if (target.cls && /^enem/.test(target.cls)) {
+      const enemy = load.enemys[target.enemyId];
+      const dmg = battleDamage(enemy, { ...state, items: state.tools }, load.values);
+      if (!dmg || dmg.damage >= state.hp) { unsupported.push({ index: i, key, reason: `cannot win ${target.id}` }); break; }
+      state.hp -= dmg.damage;
+      state.money += Number(enemy.money) || 0;     // 战斗奖金，实测 greenSlime 给 2 金
+      shengji(state);
+      target.id = "";                              // 怪死后该格空出来，勇士不移动
+      zone = zoneDamageMap(world, state.huoshan);  // 领域源少了一个
+      steps.push({ index: i, key, event: "battle", enemy: target.enemyId, damage: dmg.damage,
+        before, after: snapshot(state), zone: zoneToObject(zone) });
+      continue;
+    } else if (target.trigger === "openDoor" && target.keys && target.keys.length) {
+      const k = target.keys[0];
+      if ((state.keys[k] || 0) <= 0) {
+        steps.push({ index: i, key, event: "no-key", moved: false, before, after: snapshot(state), zone: zoneToObject(zone) });
+        continue;
+      }
+      state.keys[k] -= 1;
+      shengji(state);
+      target.id = "";
+    } else if (target.trigger === "action" && /jumpShoes/.test(target.id)) {
+      // 实测（qiyue-counter-20261128-a）：跳跃靴摊位花 1 金、+1 双，并且也计一次 cishu。
+      if (state.money < 1) {
+        steps.push({ index: i, key, event: "shop-no-money", moved: false, before, after: snapshot(state), zone: zoneToObject(zone) });
+        continue;
+      }
+      state.money -= 1;
+      state.tools.jumpShoes = (state.tools.jumpShoes || 0) + 1;
+      target.id = "";
+      shengji(state);
+    } else if (target.id === "lava") {
+      unsupported.push({ index: i, key, reason: "lava needs 跳跃靴 jump (2-cell jump)" });
+      break;
+    } else {
+      unsupported.push({ index: i, key, reason: `blocked by ${target.id || target.cls}` });
+      break;
+    }
+    // 每踏上一格结算该格的领域伤害（libs checkBlock）
+    let auraDamage = 0;
+    if (moved) {
+      auraDamage = zone.get(nx + "," + ny) || 0;
+      if (auraDamage >= state.hp) { unsupported.push({ index: i, key, reason: "aura damage would kill" }); break; }
+      state.hp -= auraDamage;
+    }
+    zone = zoneDamageMap(world, state.huoshan);
+    steps.push({ index: i, key, event: moved ? "move" : "event", moved, auraDamage,
+      before, after: snapshot(state), zone: zoneToObject(zone) });
+  }
+  return { steps, unsupported, final: snapshot(state), zone: zoneToObject(zone) };
+}
+
+const zoneToObject = (zone) => {
+  const out = {};
+  for (const [k, v] of [...zone.entries()].sort()) if (v) out[k] = v;
+  return out;
+};
+
+function snapshot(s) {
+  return { x: s.loc.x, y: s.loc.y, hp: s.hp, atk: s.atk, def: s.def, mdef: s.mdef, money: s.money,
+    keys: { ...s.keys }, tools: { ...s.tools }, cishu: s.cishu, huoshan: s.huoshan };
+}
