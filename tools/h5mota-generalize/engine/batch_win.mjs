@@ -34,7 +34,11 @@ for (const f of files) {
   if (beat) {
     fs.writeFileSync(path.join(WORK, `route_${name}.json`), JSON.stringify({
       tower: name, record: rec, modelHp: best.hp, bossCell: best.cell, bossId: best.id,
-      steps: best.route.map((c) => { const b = m.blockers[c.via]; return { x: b.x, y: b.y, kind: b.kind, id: b.id, bombed: !!(c.st && c.st.bombedNow) }; }),
+      steps: best.route.map((c) => {
+        if (c.via === -1) return { kind: "fly" };
+        const b = m.blockers[c.via];
+        return { x: b.x, y: b.y, kind: b.kind, id: b.id, bombed: !!(c.st && c.st.bombedNow) };
+      }),
     }, null, 1), "utf8");
   }
 }

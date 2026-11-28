@@ -106,19 +106,24 @@ async function walkPath(p) {
   }
 }
 
-let dW = 0;
-async function walkTo(target, d) {
-  const { pass, from } = passOf(d);
-  const p = bfs(pass, d.W, d.H, from, target);
-  if (!p) return false;
-  dW = d.W;
-  for (let i = 1; i < p.length; i++) {
-    const a = p[i - 1], b = p[i];
-    const dir = b - a === 1 ? "right" : b - a === -1 ? "left" : b - a === d.W ? "down" : "up";
+// 一步一重算的走路：箭头/传送带会强制位移，每走一格都按实际位置重新找路
+async function walkTo(target, dIn) {
+  const allowArrow = process.env.ALLOW_ARROW === "1";
+  for (let iter = 0; iter < 80; iter++) {
+    const d = await dump();
+    const pass = d.cells.map((c) => !c.noPass && (allowArrow || !c.isArrow));
+    const from = d.hero.loc.y * d.W + d.hero.loc.x;
+    if (from === target) return true;
+    if (from >= 0 && from < pass.length) pass[from] = true;
+    if (target >= 0 && target < pass.length) pass[target] = true;
+    const p = bfs(pass, d.W, d.H, from, target);
+    if (!p || p.length < 2) return false;
+    const next = p[1];
+    const dir = next - from === 1 ? "right" : next - from === -1 ? "left" : next - from === d.W ? "down" : "up";
     await moveStep(page, dir);
-    await page.waitForTimeout(50);
+    await page.waitForTimeout(55);
   }
-  return true;
+  return false;
 }
 
 // 开局：只捡起始组件里的道具（模型假设"进入组件即拿到全部道具"）
@@ -221,6 +226,7 @@ async function planFrom(d) {
 // 走完一步就把"当前可达的道具"捡掉：模型假设"进入组件即拿到该组件道具"，
 // 执行器必须真的把这些道具吃到嘴里，否则账目会越差越多。
 async function lootReachable(maxItems = 6) {
+  const re = process.env.LOOT_RE ? new RegExp(process.env.LOOT_RE) : null;
   for (let t = 0; t < maxItems; t++) {
     const d = await dump();
     if (d.over) return;
@@ -228,6 +234,7 @@ async function lootReachable(maxItems = 6) {
     let bestPath = null;
     for (let i = 0; i < d.cells.length; i++) {
       if (d.cells[i].cls !== "items" || !pass[i]) continue;
+      if (re && !re.test(d.cells[i].id)) continue; // 只捡允许的道具（有些道具会改地图）
       const p = bfs(pass, d.W, d.H, from, i);
       if (p && (!bestPath || p.length < bestPath.length)) bestPath = p;
     }

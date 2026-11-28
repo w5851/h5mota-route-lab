@@ -8,7 +8,10 @@ const { astarRoute, reconstructPath } = await import(LIB + "astar.mjs");
 const WORK = process.env.H5MOTA_WORK || ".";
 const REC = JSON.parse(fs.readFileSync(path.join(WORK, "records.json"), "utf8"));
 const budget = Number(process.env.PLAN_MS || 15000);
-const names = process.argv.slice(2);
+let names = process.argv.slice(2);
+if (names[0] === "--all") {
+  names = fs.readdirSync(WORK).filter((f) => /^runtime_.*\.json$/.test(f)).map((f) => f.replace(/^runtime_/, "").replace(/\.json$/, ""));
+}
 const out = [];
 
 for (const name of names) {
@@ -31,7 +34,7 @@ for (const name of names) {
   }
   if (!unlocks.length) { out.push({ name, tag: "goal comp unreachable" }); continue; }
   let best = null;
-  for (const bi of unlocks) {
+  for (const bi of unlocks.slice(0, Number(process.env.MAX_UNLOCKS || 6))) {
     const b = m.blockers[bi];
     const r = astarRoute(m, { bossCell: b.cell, maxPops: 1500000, deadlineMs: budget, log: () => {} });
     if (!r.best) continue;
