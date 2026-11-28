@@ -18,22 +18,51 @@ for (const name of names) {
     const { ctx, page } = await openTower(browser, name, { log: () => {} });
     const st = await startGame(page, { log: () => {} });
     if (!st || !st.floorId) { console.log(`FAIL ${name} (没进入楼层)`); await ctx.close(); continue; }
-    // 有些塔的怪/地形是在开局后由脚本放上去的：等一会儿再 dump，否则会漏怪
-    await page.waitForTimeout(Number(process.env.DUMP_DELAY || 0));
+    // 有些塔的方块是开局后由脚本放上去的：等"方块数量连续两次相同"再落盘
+    {
+      let prevCount = -1, stable = 0;
+      for (let i = 0; i < 40; i++) {
+        const cnt = await page.evaluate(() => {
+          const F = core.floors[core.status.floorId];
+          if (!F || !F.map) return -1;
+          let n = 0;
+          for (let y = 0; y < F.map.length; y++) for (let x = 0; x < F.map[0].length; x++) if (core.getBlock(x, y)) n++;
+          return n;
+        });
+        if (cnt >= 0 && cnt === prevCount) { stable++; if (stable >= 2) break; } else stable = 0;
+        prevCount = cnt;
+        await page.waitForTimeout(250);
+      }
+    }
     try { await page.keyboard.press("Enter"); } catch (e) {}
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(300);
     const dump = await page.evaluate(() => {
       const fid = core.status.floorId;
       const F = core.floors[fid];
       const H = F.map.length, W = F.map[0].length;
       const cells = [];
+      // 有些塔的运行时方块表还没建好（core.status.maps[fid].map 为空），这时 getBlock 全是 null。
+      // 退化方案：直接用 floors[fid].map 的方块编号去 core.material.maps 里查定义。
+      let runtimeMapOk = false;
+      try {
+        const sm = core.status.maps && core.status.maps[fid];
+        runtimeMapOk = !!(sm && sm.map && sm.map.length && sm.map[0] && sm.map[0].length);
+      } catch (e) { runtimeMapOk = false; }
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const b = core.getBlock(x, y);
-        const ev = b && b.event;
+        let ev = null;
+        if (runtimeMapOk) { const b = core.getBlock(x, y); ev = b && b.event; }
+        if (!ev) {
+          const n = F.map[y][x];
+          const m = n ? core.material.maps[n] : null;
+          if (m) ev = m;
+        }
+        let noPass;
+        if (runtimeMapOk) noPass = core.noPass(x, y);
+        else noPass = ev ? (ev.canPass === true ? false : true) : true;
         cells.push({
           x, y, id: ev ? ev.id : "", cls: ev ? ev.cls : "",
-          noPass: core.noPass(x, y),
-          canBreak: !!(ev && ev.canBreak), empty: core.getBlockId ? (core.getBlockId(x, y) == null) : !ev,
+          noPass,
+          canBreak: !!(ev && ev.canBreak), empty: !ev,
           canPass: !!(ev && ev.canPass),
           keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null,
           trigger: ev ? ev.trigger : null,
