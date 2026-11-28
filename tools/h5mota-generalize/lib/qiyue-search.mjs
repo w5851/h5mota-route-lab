@@ -20,6 +20,16 @@ const arrowDirOf = (c) => {
   return free.length === 1 ? free[0] : null;
 };
 
+// 静态可走性：只按“不用开门、不用杀怪就能站”判定（用于区块划分，和搜索时的动态可走性分开）。
+function walkableStatic(load, state, cellIdx) {
+  void state;
+  const c = load.cells[cellIdx];
+  if (!c) return false;
+  if (!c.id) return true;
+  if (c.trigger === "getItem" && !c.noPass) return true;
+  return false;
+}
+
 export function makeSearchWorld(load) {
   const W = load.W, H = load.H;
   const itemIds = new Map(), enemyIds = new Map(), doorIds = new Map();
@@ -48,8 +58,35 @@ export function makeSearchWorld(load) {
     const c = load.cells[cell];
     stallByCell.set(cell, { ...stallByLoc[c.x + "," + c.y], bit: bitIdx });
   }
+  // 静态区块（只按“不用开门就能走的格子”分块，和 qiyue_regions.mjs 的严格层一致）。
+  // 起始口袋只有 2 格、26 个摊位全在别的块里，所以“进了几个块”是比攻防更靠前的目标。
+  const regionOf = new Int32Array(load.cells.length).fill(-1);
+  let nRegions = 0;
+  {
+    const st0 = initialState(load);
+    for (let i = 0; i < load.cells.length; i++) {
+      if (regionOf[i] >= 0 || !walkableStatic(load, st0, i)) continue;
+      const stack = [i];
+      regionOf[i] = nRegions;
+      while (stack.length) {
+        const c = stack.pop();
+        const cx = c % W, cy = (c / W) | 0;
+        for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+          const nx = cx + dx, ny = cy + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          const ni = ny * W + nx;
+          if (regionOf[ni] >= 0 || !walkableStatic(load, st0, ni)) continue;
+          regionOf[ni] = nRegions;
+          stack.push(ni);
+        }
+      }
+      nRegions++;
+    }
+  }
+  const startRegion = regionOf[load.initial.loc.y * W + load.initial.loc.x];
+
   return { load, W, H, itemIds, enemyIds, doorIds, stallIds, scriptDoorIds, opensByEnemy, stallByCell,
-    zoneCache: new Map() };
+    regionOf, nRegions, startRegion, zoneCache: new Map() };
 }
 
 export function zoneAt(world, huoshan) {
@@ -277,7 +314,7 @@ export function initialState(load) {
     hp: load.initial.hp, atk: load.initial.atk, def: load.initial.def, mdef: load.initial.mdef || 0,
     money: load.initial.money, ky: k.yellowKey || 0, kb: k.blueKey || 0, kr: k.redKey || 0,
     shoes: (load.initial.tools || {}).jumpShoes || 0,
-    cishu: 0, huoshan: 0, taken: 0n, killed: 0n, opened: 0n, stage: 0n, closed: 0n, gates: 0n,
+    cishu: 0, huoshan: 0, taken: 0n, killed: 0n, opened: 0n, stage: 0n, closed: 0n, gates: 0n, regionMask: 0n,
     depth: 0, parent: null, via: null,
   };
 }
@@ -364,6 +401,12 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
     return nx;
   };
 
+  const markRegion = (nx) => {
+    const idx = (nx.y ?? cur.y) * world.W + (nx.x ?? cur.x);
+    const reg = world.regionOf[idx];
+    if (reg >= 0) nx.regionMask = setBit(cur.regionMask, reg);
+    return nx;
+  };
   if (a.kind === "item") {
     const eff = itemEffectOf(load, a.id);
     if (!eff) return { reject: "no static item effect" };
@@ -371,7 +414,7 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
       taken: setBit(cur.taken, a.bit), depth: cur.depth + 1, parent: cur, via: { ...a } };
     applyEffect(nx, eff);
     applyCrossed(nx);
-    return { state: nx };
+    return { state: markRegion(nx) };
   }
   if (a.kind === "stall") {
     const reward = itemEffectOf(load, a.reward) || (/jumpShoes/.test(a.reward) ? { kind: "tool", key: "jumpShoes", amount: 1 } : null);
@@ -387,7 +430,7 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
     if (reward.kind === "tool") nx.shoes += reward.amount;
     else applyEffect(nx, reward);
     applyCrossed(nx);
-    return { state: nx };
+    return { state: markRegion(nx) };
   }
   if (a.kind === "door") {
     const have = a.key === "yellowKey" ? cur.ky : a.key === "blueKey" ? cur.kb : a.key === "redKey" ? cur.kr : 0;
@@ -397,7 +440,7 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
       depth: cur.depth + 1, parent: cur, via: { ...a } };
     if (a.key === "yellowKey") nx.ky -= 1; else if (a.key === "blueKey") nx.kb -= 1; else if (a.key === "redKey") nx.kr -= 1;
     applyCrossed(nx);
-    return { state: nx };
+    return { state: markRegion(nx) };
   }
   if (a.kind === "enemy") {
     const enemy = load.enemys[a.id];
@@ -413,7 +456,7 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
     const gates = world.opensByEnemy.get(a.cell);
     if (gates) for (const g of gates) nx.gates = setBit(nx.gates, g);
     applyCrossed(nx, gates ? gates.length : 0);
-    return { state: nx, boss: a.cell === bossIdx };
+    return { state: markRegion(nx), boss: a.cell === bossIdx };
   }
   return { reject: "unknown action kind" };
 }
@@ -465,7 +508,8 @@ export function searchQiyue(load, options = {}) {
   const store = new Map();
   const heap = [];
   const unsupported = new Map();
-  const start = initialState(load);
+  const start = { ...initialState(load) };
+  start.regionMask = start.regionMask || (world.startRegion >= 0 ? (1n << BigInt(world.startRegion)) : 0n);
   // 上界剪枝：攻防上限不够 27、或血量上限连 boss 的下界伤害（18312）都不到的状态，永远赢不了。
   const bounds = options.bounds === false ? null : makeBounds(load, world, load.enemys[boss.id]);
   const boundAlive = (s) => !bounds || aliveUpperBound(s, bounds);
@@ -478,6 +522,16 @@ export function searchQiyue(load, options = {}) {
   // docs/dev/active/2026-11-28_qiyue-win-condition.md。
   const prio = (s) => {
     if (options.heuristic === "boss") return -bossFinalHp(s, bossEnemy, load) - s.hp * 1e-3;
+    // access：先追求“进过几个区块”，再看鞋子/钥匙，最后才是攻防。
+    // 依据是反事实实验（docs/dev/active/2026-11-28_qiyue-counterfactual.md）：血量无限时攻也只到 13，
+    // 因为 26 个摊位全在别的区块里，而起始口袋只有 2 格。
+    if (options.heuristic === "access") {
+      let visited = 0, m = s.regionMask || 0n;
+      while (m) { if (m & 1n) visited++; m >>= 1n; }
+      const keys = (s.ky || 0) + (s.kb || 0) + (s.kr || 0);
+      return -visited * 1e8 - (s.shoes || 0) * 1e5 - keys * 1e4
+        - (s.atk - 10) * 50 - (s.def - 10) * 50 - Math.max(0, 400 - s.hp) * 10 + s.depth * 0.01;
+    }
     // 实测（2026-11-28 第二轮）：E300 hp 18313 / atk 28 / def 26。
     //   atk 26 → 打不动；atk 27 → 1 伤/回合 × 18313 回合 = 18312 伤害；
     //   def 26 → 2 伤/回合（36624 伤害，必死）；def 27 → 1 伤/回合。
@@ -583,6 +637,11 @@ export function reconstructQiyue(state) {
   }
   return chain.reverse();
 }
+
+
+
+
+
 
 
 

@@ -25,7 +25,7 @@ const beamPerStat = argv.includes("--beam-per-stat") ? Number(opt("beam-per-stat
 const load = loadQiyue({ runtimePath: runtime, projectDir: project });
 const t0 = Date.now();
 const counterfactual = opt("counterfactual", "none");   // none | no-zone | no-damage | both
-const res = searchQiyue(load, { maxPops: pops, beam, hpFloor, beamPerStat, bounds: opt("bounds", "on") !== "off",
+const res = searchQiyue(load, { maxPops: pops, beam, hpFloor, beamPerStat, heuristic: opt("heuristic", "stats"), bounds: opt("bounds", "on") !== "off",
   ignoreZone: counterfactual === "no-zone" || counterfactual === "both",
   ignoreDamage: counterfactual === "no-damage" || counterfactual === "both" });
 const searchMs = Date.now() - t0;
@@ -42,6 +42,7 @@ if (base && sweepActions > 0) {
 const ms = Date.now() - t0;
 const chosen = swept && swept.state.atk + swept.state.def >= base.atk + base.def ? swept.state : base;
 const chain = chosen ? reconstructQiyue(chosen) : [];
+const popcount = (m) => { let n = 0; let v = m || 0n; while (v) { if (v & 1n) n++; v >>= 1n; } return n; };
 // 把动作链展开成按键序列：先走 path，再按一次朝向键完成交互（打怪/开门/买摊位/走到道具上）
 const cap = (d) => d.charAt(0).toUpperCase() + d.slice(1);
 const plan = [];
@@ -67,6 +68,7 @@ const summary = {
   completeness: res.best ? "boss-killed" : (chosen && chosen.atk + chosen.def >= 2 * 10 + 1 ? "partial" : "none"),
   best: chosen ? {
     hp: chosen.hp, atk: chosen.atk, def: chosen.def, money: chosen.money,
+    regionsVisited: popcount(chosen.regionMask),
     cishu: chosen.cishu, huoshan: chosen.huoshan, depth: chosen.depth,
   } : null,
   plan,
@@ -80,6 +82,8 @@ writeFileSync(outPath, JSON.stringify(summary, null, 1) + "\n", "utf8");
 console.log(JSON.stringify({ out: outPath, ms, pops: res.pops, states: res.states,
   best: summary.best, chainLen: chain.length,
   unsupported: res.unsupported.slice(0, 8), logTail: res.log.slice(-3) }, null, 1));
+
+
 
 
 
