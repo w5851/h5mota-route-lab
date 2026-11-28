@@ -18,6 +18,10 @@ for (const name of names) {
     const { ctx, page } = await openTower(browser, name, { log: () => {} });
     const st = await startGame(page, { log: () => {} });
     if (!st || !st.floorId) { console.log(`FAIL ${name} (没进入楼层)`); await ctx.close(); continue; }
+    // 有些塔的怪/地形是在开局后由脚本放上去的：等一会儿再 dump，否则会漏怪
+    await page.waitForTimeout(Number(process.env.DUMP_DELAY || 0));
+    try { await page.keyboard.press("Enter"); } catch (e) {}
+    await page.waitForTimeout(400);
     const dump = await page.evaluate(() => {
       const fid = core.status.floorId;
       const F = core.floors[fid];
