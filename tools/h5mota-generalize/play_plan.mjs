@@ -17,7 +17,8 @@ const root = resolve(argv[0] || ".");
 const opt = (name, dflt) => { const i = argv.indexOf("--" + name); return i >= 0 ? argv[i + 1] : dflt; };
 const planPath = opt("plan");
 const outDir = resolve(opt("out", join("target", "claims", "run")));
-const hard = opt("hard", "Easy");
+const hardName = opt("hard-name", null);   // pick a difficulty by its displayed label; default = highest
+const mode = Number(opt("mode", "1"));     // opening "mode" choices index (map rewrite), 1-based
 if (!planPath) throw new Error("--plan is required");
 const plan = JSON.parse(await readFile(planPath, "utf8"));
 
@@ -79,29 +80,62 @@ async function waitIdle(label = "", timeoutMs = 20000) {
 // Legal start: click 开始游戏, then the difficulty button, exactly like a player.
 await page.click("#playGame");
 await page.waitForTimeout(300);
-await page.click("#levelChooseButtons .startButton");
-await page.waitForTimeout(800);
+// Policy: when a tower offers a difficulty list, always play the highest one (the listed category).
+const difficulties = await page.$$eval("#levelChooseButtons .startButton", (els) => els.map((e) => e.innerText));
+let chosenHard = "";
+if (difficulties.length) {
+  const index = hardName ? difficulties.findIndex((t) => t === hardName) : difficulties.length - 1;
+  if (index < 0) throw new Error(`difficulty ${hardName} not in ${JSON.stringify(difficulties)}`);
+  await page.locator("#levelChooseButtons .startButton").nth(index).click();
+  chosenHard = difficulties[index];
+  await page.waitForTimeout(1000);
+} else {
+  await page.click("#levelChooseButtons .startButton").catch(() => {});
+  await page.waitForTimeout(1000);
+}
+// A "mode" is an opening choices event (it rewrites the map), separate from the difficulty list.
+let modeChosen = null;
+for (let i = 0; i < 160; i++) {
+  const probe = await page.evaluate(() => {
+    const cur = core.status.event?.data?.current ?? core.status.event?.data?.list?.slice(-1)[0]?.current ?? null;
+    return { event: core.status.event?.id ?? null,
+      choices: cur?.type === "choices" ? (cur.choices || []).map((c) => c.text) : null };
+  });
+  if (probe.choices) {
+    modeChosen = { options: probe.choices, picked: mode };
+    for (let k = 1; k < mode; k++) { await page.keyboard.press("ArrowDown"); await page.waitForTimeout(150); }
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(2000);
+    continue;
+  }
+  if (probe.event) { await page.keyboard.press("Enter"); await page.waitForTimeout(200); continue; }
+  break;
+}
 let st = await waitIdle("start");
 const header = await page.evaluate(() => ({
   name: core.firstData.name, version: core.firstData.version, title: core.firstData.title,
   hard: core.status.hard, seed: core.getFlag("__seed__", null),
 }));
-if (header.hard !== hard) throw new Error(`difficulty mismatch: engine=${header.hard} expected=${hard}`);
-say(`[start] ${header.name} ${header.version} hard=${header.hard} seed=${header.seed} pos=${st.x},${st.y} hp=${st.hp} atk=${st.atk} def=${st.def}`);
+if (hardName && chosenHard !== hardName) throw new Error(`difficulty mismatch: engine label=${chosenHard} expected=${hardName}`);
+say(`[start] ${header.name} ${header.version} hard=${JSON.stringify(header.hard)} mode=${JSON.stringify(modeChosen?.picked ?? null)} seed=${header.seed} pos=${st.x},${st.y} hp=${st.hp} atk=${st.atk} def=${st.def}`);
 
 const PASSABLE = async () => page.evaluate(() => {
   const fid = core.status.floorId, F = core.floors[fid];
   const H = F.map.length, W = F.map[0].length, cells = [];
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const b = core.getBlock(x, y), ev = b && b.event;
-    cells.push({ x, y, id: ev ? ev.id : null, cls: ev ? ev.cls : null, noPass: core.noPass(x, y) });
+    const out = ev && Array.isArray(ev.cannotOut) ? ev.cannotOut : [];
+    const free = ["up", "down", "left", "right"].filter((d) => !out.includes(d));
+    const arrowDir = (out.length && free.length === 1) ? free[0] : null;
+    cells.push({ x, y, id: ev ? ev.id : null, cls: ev ? ev.cls : null, noPass: core.noPass(x, y), arrowDir });
   }
   return { W, H, cells };
 });
 
 function bfsPath({ W, H, cells }, from, to, { allowTargetBlocked = true } = {}) {
   const idx = (x, y) => y * W + x;
-  const free = (i) => cells[i] && !cells[i].noPass;
+  // Arrow cells are one-way: walk them only as explicit plan steps, never as an incidental path cell.
+  const free = (i) => cells[i] && !cells[i].noPass && !cells[i].arrowDir;
   const target = idx(to.x, to.y);
   const prev = new Int32Array(W * H).fill(-1);
   const seen = new Uint8Array(W * H);
@@ -164,7 +198,7 @@ async function collectRegion(note) {
         const nx = cx + dx, ny = cy + dy;
         if (nx < 0 || ny < 0 || nx >= map.W || ny >= map.H) continue;
         const ni = ny * map.W + nx;
-        if (free.has(ni) || map.cells[ni].noPass) continue;
+        if (free.has(ni) || map.cells[ni].noPass || map.cells[ni].arrowDir) continue;   // arrows are one-way: plan them as steps
         free.add(ni); q.push(ni);
       }
     }
@@ -267,6 +301,33 @@ async function approachFacing(cell) {
 async function bumpInto(cell, kind) {
   const before = await state();
   const map = await PASSABLE();
+  if (kind === "arrow") {
+    // One-way gate: stand behind, press the arrow direction to enter, press it again to leave.
+    const here = map.cells[cell.y * map.W + cell.x];
+    const dir = here?.arrowDir || String(cell.id || "").replace(/^arrow/i, "").toLowerCase();
+    if (!DIRNAME[dir]) throw new Error(`unknown arrow direction for ${cell.x},${cell.y}`);
+    const [dx, dy] = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[dir];
+    const behind = { x: cell.x - dx, y: cell.y - dy };
+    const front = { x: cell.x + dx, y: cell.y + dy };
+    const path = bfsPath(map, before, behind);
+    if (!path) throw new Error(`no path to the cell behind arrow ${cell.x},${cell.y}`);
+    let st = await walkPath(path, `behind arrow ${cell.x},${cell.y}`);
+    if (st.gameOver) return st;
+    for (const [target, note] of [[cell, `enter arrow ${cell.x},${cell.y}`], [front, `leave arrow ${cell.x},${cell.y}`]]) {
+      const was = await state();
+      await page.keyboard.press(DIRNAME[dir]);
+      const after = await waitIdle(note);
+      trace.push({ note, press: dir, from: [was.x, was.y], to: [after.x, after.y],
+        hp: after.hp, atk: after.atk, def: after.def, ky: after.ky, kb: after.kb,
+        pickaxe: after.pickaxe, bomb: after.bomb, routeLen: after.routeLen });
+      if (after.x !== target.x || after.y !== target.y) {
+        throw new Error(`${note}: expected ${target.x},${target.y} but hero is at ${after.x},${after.y}`);
+      }
+      if (after.gameOver) return after;
+      st = after;
+    }
+    return st;
+  }
   if (kind === "wall" || kind === "enemyBomb") {
     if (kind === "wall") {
       // A wall is not a trigger: standing next to it and pressing into it only turns the hero.
@@ -304,7 +365,23 @@ async function bumpInto(cell, kind) {
     const p = bfsPath(map, before, cand);
     if (p && (!path || p.length < path.length)) { path = p; stand = cand; }
   }
-  if (!path) throw new Error(`no reachable neighbour for blocker ${cell.x},${cell.y}`);
+  if (!path) {
+    const near = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => {
+      const cand = { x: cell.x + dx, y: cell.y + dy };
+      const cc = map.cells[cand.y * map.W + cand.x];
+      return { at: [cand.x, cand.y], id: cc?.id ?? null, noPass: cc?.noPass ?? null, arrowDir: cc?.arrowDir ?? null,
+        reachable: cc && !cc.noPass ? !!bfsPath(map, before, cand) : false };
+    });
+    throw new Error(`no reachable neighbour for blocker ${cell.x},${cell.y} (hero at ${before.x},${before.y}) ` +
+      JSON.stringify({ near, heroCell: (() => {
+        const hc = map.cells[before.y * map.W + before.x];
+        return { id: hc?.id ?? null, cls: hc?.cls ?? null, noPass: hc?.noPass ?? null };
+      })(), heroNeighbours: [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => {
+        const cand = { x: before.x + dx, y: before.y + dy };
+        const cc = map.cells[cand.y * map.W + cand.x];
+        return { at: [cand.x, cand.y], id: cc?.id ?? null, cls: cc?.cls ?? null, noPass: cc?.noPass ?? null, arrowDir: cc?.arrowDir ?? null };
+      }) }));
+  }
   let st = await walkPath(path, `approach ${cell.x},${cell.y}`);
   if (st.gameOver) return st;
   const was = await state();
@@ -359,3 +436,6 @@ await writeFile(join(outDir, "capture.json"), JSON.stringify({
 say(`[done] gameOver=${settlement.gameOver} hp=${final.hp} atk=${final.atk} def=${final.def} routeLen=${settlement.routeLength}`);
 await browser.close();
 server.close();
+
+
+

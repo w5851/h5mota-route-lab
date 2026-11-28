@@ -5,7 +5,7 @@
 // 这样搜索状态 = (已访问块集合, 钥匙, 镐, 炸弹)，而不是 2^(格子数)
 import fs from "node:fs";
 import path from "node:path";
-import { loadTower, damageOf } from "./tower.mjs";
+import { loadTower, damageOf, arrowDirOf } from "./tower.mjs";
 
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
@@ -48,15 +48,20 @@ export function buildModel(name, opts = {}) {
         t.W = rt.W; t.H = rt.H;
         t.cells = rt.cells.map((c) => {
           let type = "solid";
+          // 箭头格在引擎里 noPass=false、canPass=true，但只能顺着箭头方向进出；必须先判箭头，
+          // 否则会被当成双向空地并进连通块（神灯塔2 的「下一步走不到」就是这么来的）。
+          const arrowDir = arrowDirOf(c);
           if (c.cls === "items") type = "item";
           else if (c.cls === "enemys" || c.cls === "enemy48") type = "enemy";
           else if (c.keys && c.keys.length) type = "door";
+          else if (arrowDir) type = "arrow";
           else if (c.canBreak) type = "wall";       // 可破墙（镐能砸开）——引擎里 noPass 但 canBreak
           else if (!c.noPass) type = "floor";
           const k = (c.keys && c.keys[0]) || "";
           return {
             x: c.x, y: c.y, num: 0, id: c.id, cls: c.cls, type,
             canBreak: !!c.canBreak,
+            arrowDir: type === "arrow" ? arrowDir : null,
             doorColor: type === "door"
               ? (/yellow/i.test(k) ? "yellow" : /blue/i.test(k) ? "blue" : /red/i.test(k) ? "red" : /green/i.test(k) ? "green" : "special")
               : null,
@@ -105,7 +110,7 @@ export function buildModel(name, opts = {}) {
   const table = opts.dmgTable !== null ? loadDamageTable(name) : null;
 
   const isFree = (c) => c.type === "floor" || c.type === "item" || c.type === "special";
-  const isBlocker = (c) => c.type === "wall" || c.type === "door" || c.type === "enemy";
+  const isBlocker = (c) => c.type === "wall" || c.type === "door" || c.type === "enemy" || c.type === "arrow";
 
   // 连通块划分（只看自由格）
   const comp = new Int32Array(N).fill(-1);
@@ -153,9 +158,19 @@ export function buildModel(name, opts = {}) {
       adj: [...adj],
       adjBlockers: [],
       canBreak: c.canBreak,
+      arrowDir: c.type === "arrow" ? (c.arrowDir || null) : null,
       enemyId: c.type === "enemy" ? c.enemyId : null,
       doorColor: c.type === "door" ? (c.doorColor || null) : null,
     });
+  }
+  // 箭头是单向边：只能从「背后」的连通块跨到箭头正前方的连通块，反向不允许（引擎逐格实测）。
+  const NEIGHBOUR_OF = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+  for (const b of blockers) {
+    if (b.kind !== "arrow" || !b.arrowDir) continue;
+    const [dx, dy] = NEIGHBOUR_OF[b.arrowDir];
+    const behind = comp[(b.y - dy) * W + (b.x - dx)];
+    const front = comp[(b.y + dy) * W + (b.x + dx)];
+    b.arrow = { from: behind ?? -1, to: front ?? -1 };
   }
   // blocker 与 blocker 直接相邻（门旁边是怪/墙的链式结构，必须建模）
   for (const b of blockers) {

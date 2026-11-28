@@ -30,8 +30,21 @@ export function loadFloors(dir) {
   return box.main.floors;
 }
 
-const WALL_RE = /wall/i;
-const DOOR_RE = /door/i;
+
+const ALL_DIRS = ["up", "down", "left", "right"];
+
+// 箭头格：引擎里 canPass=true，但只能顺着箭头方向进出（实测见
+// docs/dev/active/2026-11-28_mlt2-arrow-semantics.md）。方向取 cannotOut 里唯一没被禁的那个；
+// 若 cannotOut 不完整，退回到 cannotIn：实测 cannotIn:["right"] 的 arrowRight 允许按「右」进出。
+export function arrowDirOf(d) {
+  if (!d || (!d.cannotOut && !d.cannotIn)) return null;
+  const out = Array.isArray(d.cannotOut) ? d.cannotOut : [];
+  const free = ALL_DIRS.filter((dir) => !out.includes(dir));
+  if (out.length && free.length === 1) return free[0];
+  const inn = Array.isArray(d.cannotIn) ? d.cannotIn : [];
+  if (inn.length === 1 && ALL_DIRS.includes(inn[0])) return inn[0];
+  return null;
+}
 
 // 从 doorInfo.keys 推断门色（animate 类门把钥匙写在 doorInfo 里）
 function doorColorOf(d) {
@@ -90,6 +103,7 @@ export function loadTower(name) {
         const names = d.doorInfo.keys ? Object.keys(d.doorInfo.keys) : [];
         type = names.length ? "door" : "solid";
       }
+      else if (arrowDirOf(d)) type = "arrow";
       else if (/^(lava|poison)/i.test(id) || /lava|poison|swamp/i.test(id)) {
         // 岩浆/毒沼：踩上去会掉血（引擎里 core.values.lavaDamage / poisonDamage）。
         // 模型里先当"实心"处理——绕开它，保证回放数值一致；真需要踩过去再单独建模。
@@ -102,6 +116,7 @@ export function loadTower(name) {
       cells.push({
         x, y, num, id, cls, type,
         canBreak: !!d.canBreak,
+        arrowDir: type === "arrow" ? arrowDirOf(d) : null,
         doorColor: type === "door"
           ? (doorColorOf(d) || (/yellow/i.test(id) ? "yellow" : /blue/i.test(id) ? "blue" : /red/i.test(id) ? "red" : /green/i.test(id) ? "green" : "special"))
           : null,
@@ -132,3 +147,4 @@ export function cellAt(tower, x, y) {
   if (x < 0 || y < 0 || x >= tower.W || y >= tower.H) return null;
   return tower.cells[y * tower.W + x];
 }
+

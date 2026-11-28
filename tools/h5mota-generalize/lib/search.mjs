@@ -106,9 +106,6 @@ export function searchRoute(model, opts = {}) {
     for (const bi of reachable) {
       if (bi === bossBi) continue;
       const b = model.blockers[bi];
-      const fresh = b.adj.filter((c) => ((st.mask >> BigInt(c)) & 1n) === 0n);
-      if (!fresh.length) continue;
-
       const push = (ns) => {
         if (ns.hp <= 0) return;
         ns.depth = st.depth + 1;
@@ -122,6 +119,20 @@ export function searchRoute(model, opts = {}) {
         states.push(ns);
         heap.push(ns);
       };
+      if (b.kind === "arrow") {
+        // 单向边：必须先站在箭头背后那一块，才能跨到正前方那一块；跨过之后不能再从前方跨回来。
+        const a = b.arrow;
+        if (!a || a.from < 0 || a.to < 0 || a.from === a.to) continue;
+        if (((st.mask >> BigInt(a.from)) & 1n) === 0n) continue;
+        if (((st.mask >> BigInt(a.to)) & 1n) !== 0n) continue;
+        const ns = cloneState(st);
+        ns.mask |= 1n << BigInt(a.to);
+        model.applyItems(ns, a.to);
+        push(ns);
+        continue;
+      }
+      const fresh = b.adj.filter((c) => ((st.mask >> BigInt(c)) & 1n) === 0n);
+      if (!fresh.length) continue;
 
       if (b.kind === "wall") {
         if (!b.canBreak || st.pick <= 0) continue;

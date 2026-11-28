@@ -36,7 +36,8 @@ const out = {
   pops: res.pops, states: res.states.length, seen: res.seen.size,
   steps,
 };
-const outPath = path.join(WORK, `route_${name}.json`);
+const outArgIdx = process.argv.indexOf("--out");
+const outPath = outArgIdx >= 0 ? process.argv[outArgIdx + 1] : path.join(WORK, `route_${name}.json`);
 fs.writeFileSync(outPath, JSON.stringify(out, null, 1), "utf8");
 console.log(`steps=${steps.length} -> ${outPath}`);
 console.log(steps.map((s) => `${s.kind[0]}:${s.id}(${s.x},${s.y})`).join(" "));

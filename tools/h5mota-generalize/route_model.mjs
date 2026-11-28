@@ -184,11 +184,19 @@ const cellOf = (x, y) => {
   const num = row[x];
   if (num === undefined) return null;
   const e = maps[num] || {};
-  return { num, id: e.id ?? null, cls: e.cls ?? null, doorKeys: e.doorInfo?.keys ? Object.keys(e.doorInfo.keys) : null, canBreak: !!e.canBreak };
+  const out = Array.isArray(e.cannotOut) ? e.cannotOut : [];
+  const inn = Array.isArray(e.cannotIn) ? e.cannotIn : [];
+  let arrowDir = null;
+  if (out.length || inn.length) {
+    const free = ["up", "down", "left", "right"].filter((d) => !out.includes(d));
+    arrowDir = out.length && free.length === 1 ? free[0] : (inn.length === 1 ? inn[0] : null);
+  }
+  return { num, id: e.id ?? null, cls: e.cls ?? null,
+    doorKeys: e.doorInfo?.keys ? Object.keys(e.doorInfo.keys) : null, canBreak: !!e.canBreak, arrowDir };
 };
 const free = (c) => !!c && !c.id;
 const pickupable = (c) => ["items", "tools", "constants", "equips"].includes(c?.cls || "");
-const blocked = (c) => !!c && !!c.id && !pickupable(c);
+const blocked = (c) => !!c && !!c.id && !pickupable(c) && !c.arrowDir;
 const hasAfterBattle = (x, y) => floor.afterBattle?.[`${x},${y}`];
 
 function damageOf(enemyId) {
@@ -291,6 +299,10 @@ for (const [index, action] of actions.entries()) {
     const c = cellOf(nx, ny);
     const key = `${nx},${ny}`;
     const gone = state.cleared.has(key);
+    // 箭头格单向：站在箭头格上只能顺着箭头方向走；逆着箭头也进不去（引擎逐格实测）。
+    const standing = cellOf(state.x, state.y);
+    if (standing?.arrowDir && action !== standing.arrowDir) continue;
+    if (!gone && c?.arrowDir && action !== c.arrowDir) continue;
     if (!gone && c && c.doorKeys && c.doorKeys.length) {
       const doorKey = c.doorKeys[0];
       if ((state.keys[doorKey] ?? 0) <= 0) { unsupported.push(`door ${c.id} at ${nx},${ny} opened without ${doorKey}`); }
