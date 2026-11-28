@@ -60,14 +60,33 @@ node tools/h5mota-generalize/probe_counter.mjs target/ds-runtime/qiyuehuoshan --
 node --test tools/h5mota-generalize/test/qiyue.test.mjs
 ```
 
+## 2026-11-28 实测二：跳跃靴与岩浆（`qiyue-jump-20261128-a`）
+
+6 键录像 `up,right,right,left,up,useJump`：
+
+| 键 | 结果 |
+|---|---|
+| up | (7,13) 绿血瓶 +800，`cishu` 1 |
+| right | 买跳跃靴：金 5→4、鞋 0→1、`cishu` 2 |
+| right | 踩进空出来的摊位格 (8,13) |
+| left | 回到 (7,13) |
+| up | 前方 (7,12) 是岩浆：**只转身，不移动、不计数、不掉血** |
+| useJump | 从 (7,13) 跳到 **(7,11)**（越过 (7,12) 的岩浆），鞋 1→0，`cishu` 不变 |
+
+`items.js` 的 `useItemEffect.jumpShoes` 是 `jumpHero(nextX(2), nextY(2))`，`canUseItemEffect` 要求落点
+`getBlockId == null`（完全无图块）。2.7 的入口是 `core.useItem(id)`，它自己会把 `item:<id>` 记进 route，
+所以这条是合法的原生输入。模型 `simulateKeys` 已支持 `useJump`，两份录像逐键对齐。
+
 ## 尚未建模（缺口，按顺序补）
 
-1. **跳跃靴**：`useItemEffect` 是 `jumpHero(nextX(2), nextY(2))`，落点必须 `getBlockId == null`；
-   一次消耗一双。跨岩浆全靠它，是下一步的主机制。
-2. **岩浆**：50 格 `noPass`，本身不可走，只能靠跳跃越过。
-3. **specialDoor**：4 个，`trigger openDoor` 且没有钥匙，由 `afterBattle` 的脚本打开
+1. **specialDoor**：4 个，`trigger openDoor` 且没有钥匙，由 `afterBattle` 的脚本打开
    （(8,6)→开 (9,14)、(6,8)→开 (8,1)、(6,6)→开 (13,5)、(8,8)→开 (1,11)）——属于脚本事件。
-4. **金币经济**：12 个跳跃靴摊位（各 1 金）、`coin`/`moneyPocket`、`man` NPC 的对话事件。
-5. **失败线**：`getDamageInfo` 的支援怪/光环（本层无）、`血网`（本层 0 格）。
+2. **金币经济**：`coin` / `moneyPocket`（+10 金）/ `man` NPC / `blueJewel` 摊位（`trigger action`）
+   都是脚本，未建模前一律报缺口。
+3. **搜索接入**：`lib/qiyue.mjs` 目前只做“按录像走”，还没有把 `(cishu, huoshan)` 放进 `searchRoute`
+   的状态里；这是下一步，且必须先有一个局部 fixture 的状态转移测试。
+4. **领域台阶**：目前只在 (7,7) 周围 24 格内实测过；靠近 E300 的走位步骤（每一步都扣领域）要在路线
+   接近 boss 时再取一次录像对账。
+5. `getDamageInfo` 的支援怪/光环（本层无）、`血网`（本层 0 格）暂不实现。
 
 在这些补完之前，`searchRoute` 报“无解”只代表静态模型缺动作，不代表塔无解；模型自算分不得当路线。

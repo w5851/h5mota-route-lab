@@ -89,12 +89,31 @@ for (let i = 0; i < 60; i++) {
 await settle("start");
 const start = await readState();
 const DIRNAME = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight" };
+// 道具栏用法与 play_plan.mjs 一致：打开道具栏、把光标移到目标格、确认使用。
+// 2.7 的道具栏是 canvas UI，没有可枚举的 tools 数组；直接调用引擎自己的入口 core.useItem，
+// 它和玩家点道具栏走同一条 useItemEffect，并且会把 "item:<id>" 记进 route。
+async function useToolboxItem(itemId) {
+  const ok = await page.evaluate((id) => {
+    if (!core.canUseItem(id)) return false;
+    core.useItem(id);
+    return true;
+  }, itemId);
+  await page.waitForTimeout(200);
+  return ok;
+}
 const steps = [];
 for (const [i, key] of keys.entries()) {
-  if (!DIRNAME[key]) throw new Error(`bad key ${key}`);
   const before = await readState();
-  await page.keyboard.press(DIRNAME[key]);
-  await page.waitForTimeout(160);
+  if (DIRNAME[key]) {
+    await page.keyboard.press(DIRNAME[key]);
+    await page.waitForTimeout(160);
+  } else if (key === "useJump") {
+    await useToolboxItem("jumpShoes");
+  } else if (key === "usePickaxe") {
+    await useToolboxItem("pickaxe");
+  } else {
+    throw new Error(`bad token ${key}`);
+  }
   await settle(`key${i}`);
   const after = await readState();
   steps.push({ index: i, key, before, after });
@@ -116,3 +135,4 @@ console.log(JSON.stringify({ out, tower: rep.tower, version: rep.version, hard: 
     tools: s.after.tools, zoneCells: Object.keys(s.after.zone).length })) }, null, 1));
 await browser.close();
 server.close();
+

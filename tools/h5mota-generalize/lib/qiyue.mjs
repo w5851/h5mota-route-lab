@@ -152,11 +152,26 @@ export function simulateKeys(load, keys, options = {}) {
   let zone = zoneDamageMap(world, state.huoshan);
   for (const [i, key] of keys.entries()) {
     const before = snapshot(state);
+    // 非方向 token：跳跃靴（实测 qiyue-jump-20261128-a）一次跳两格到当前朝向前方，落点必须没有图块；
+    // 消耗一双，不计数、不结算领域伤害。
+    if (key === "useJump") {
+      const [dx, dy] = DIRS[state.dir] || [0, 0];
+      const landing = at(state.loc.x + 2 * dx, state.loc.y + 2 * dy);
+      if (!state.tools.jumpShoes) { unsupported.push({ index: i, key, reason: "no 跳跃靴" }); break; }
+      if (!landing || landing.id) { unsupported.push({ index: i, key, reason: "jump landing cell is not empty" }); break; }
+      state.tools.jumpShoes -= 1;
+      if (!state.tools.jumpShoes) delete state.tools.jumpShoes;
+      state.loc = { x: landing.x, y: landing.y };
+      steps.push({ index: i, key, event: "jump", moved: true, from: [before.x, before.y],
+        to: [landing.x, landing.y], before, after: snapshot(state), zone: zoneToObject(zone) });
+      continue;
+    }
     if (!DIRS[key]) { unsupported.push({ index: i, key, reason: "not a direction" }); break; }
     const [dx, dy] = DIRS[key];
     const nx = state.loc.x + dx, ny = state.loc.y + dy;
     const target = at(nx, ny);
     const here = at(state.loc.x, state.loc.y);
+    state.dir = key;                              // 任何一次方向键都会把朝向转过去
     // 箭头：站在箭头上只能顺着箭头走；逆着也进不去（与 神灯塔2 实测一致）
     const arrowOf = (c) => {
       if (!c || !c.cannotOut) return null;
@@ -222,12 +237,15 @@ export function simulateKeys(load, keys, options = {}) {
       state.tools.jumpShoes = (state.tools.jumpShoes || 0) + 1;
       target.id = "";
       shengji(state);
-    } else if (target.id === "lava") {
-      unsupported.push({ index: i, key, reason: "lava needs 跳跃靴 jump (2-cell jump)" });
+    } else if (target.trigger === "action" || target.cls === "npcs") {
+      // man / blueJewel / coin 之类的脚本摊位：可能改状态，未建模之前只能报缺口。
+      unsupported.push({ index: i, key, reason: `script event ${target.id || target.cls}` });
       break;
     } else {
-      unsupported.push({ index: i, key, reason: `blocked by ${target.id || target.cls}` });
-      break;
+      // 岩浆、实心墙、买不起的摊位、打不过的怪：按一下只是转身，引擎不改变任何状态。
+      steps.push({ index: i, key, event: "blocked", moved: false, blockedBy: target.id || target.cls || "(solid)",
+        before, after: snapshot(state), zone: zoneToObject(zone) });
+      continue;
     }
     // 每踏上一格结算该格的领域伤害（libs checkBlock）
     let auraDamage = 0;

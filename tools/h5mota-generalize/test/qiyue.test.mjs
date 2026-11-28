@@ -62,7 +62,32 @@ test("battle damage reproduces the engine's damage table", { skip: !haveAll && "
   assert.ok(checked > 500, "expected the whole grid, got " + checked);
 });
 
-// The recorded probe is the ground truth for counting + aura charging: 9 keys, 5 counting events,
+// 跳跃靴（qiyue-jump-20261128-a）：一次跳两格到朝向前方，落点必须没有图块，消耗一双，
+// 不计数也不结算领域伤害；按方向撞岩浆只是转身。
+const jumpProbePath = join(claims, "qiyue-jump-20261128-a", "counter-probe.json");
+test("the model replays the recorded jumpShoes probe", { skip: (!haveAll || !existsSync(jumpProbePath)) && "no jump probe" }, () => {
+  const probe = JSON.parse(readFileSync(jumpProbePath, "utf8"));
+  const sim = simulateKeys(load, probe.keys);
+  assert.deepEqual(sim.unsupported, []);
+  assert.equal(sim.steps.length, probe.steps.length);
+  sim.steps.forEach((step, i) => {
+    const engine = probe.steps[i].after;
+    assert.deepEqual([step.after.x, step.after.y], [engine.x, engine.y], `step ${i} (${step.key}): position`);
+    assert.equal(step.after.hp, engine.hp, `step ${i} (${step.key}): hp`);
+    assert.equal(step.after.money, engine.money, `step ${i} (${step.key}): money`);
+    assert.equal(step.after.cishu, engine.cishu, `step ${i} (${step.key}): cishu`);
+    assert.deepEqual(step.after.tools, engine.tools, `step ${i} (${step.key}): tools`);
+  });
+  const turn = sim.steps.find((s) => s.index === 4);
+  assert.equal(turn.event, "blocked", "pressing into lava only turns the hero");
+  assert.deepEqual([turn.after.x, turn.after.y], [7, 13]);
+  const jump = sim.steps.find((s) => s.index === 5);
+  assert.equal(jump.event, "jump");
+  assert.deepEqual(jump.to, [7, 11], "the jump clears the lava at (7,12) and lands 2 cells ahead");
+  assert.equal(jump.after.tools.jumpShoes, undefined, "one pair is consumed");
+  assert.equal(jump.after.cishu, 2, "a jump does not count as an action");
+});
+
 // 火山 0→1, and the aura charge that lands on the blue potion step.
 test("the model replays the recorded probe step by step", { skip: !haveAll && "no qiyuehuoshan probe" }, () => {
   const probe = JSON.parse(readFileSync(probePath, "utf8"));
