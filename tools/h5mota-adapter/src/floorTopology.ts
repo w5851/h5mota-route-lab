@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import vm from "node:vm";
+import { readProjectFloor, variableData } from "../static-project.mjs";
 
 interface H5MotaData {
   firstData: {
@@ -590,7 +590,7 @@ async function loadProject(root: string): Promise<ProjectData> {
   const items = await loadVarAssignment<Record<string, H5MotaNamedEntry>>(join(projectDir, "items.js"), "items_");
   const floors: Record<string, H5MotaFloor> = {};
   for (const floorId of data.main.floorIds) {
-    floors[floorId] = await loadFloor(join(projectDir, "floors", `${floorId}.js`), floorId);
+    floors[floorId] = await readProjectFloor(projectDir, floorId) as H5MotaFloor;
   }
   return { data, maps, enemys, items, floors };
 }
@@ -601,7 +601,7 @@ export async function loadStaticFloor(root: string, floorId: string) {
   const data = await loadVarAssignment<H5MotaData>(join(dir, "data.js"), "data_");
   if (!data.main.floorIds.includes(floorId)) throw new Error(`Unknown floor: ${floorId}`);
   const [floor, maps, enemys] = await Promise.all([
-    loadFloor(join(dir, "floors", `${floorId}.js`), floorId),
+    readProjectFloor(dir, floorId) as Promise<H5MotaFloor>,
     loadVarAssignment<ProjectData["maps"]>(join(dir, "maps.js"), "maps_"),
     loadVarAssignment<ProjectData["enemys"]>(join(dir, "enemys.js"), "enemys_")
   ]);
@@ -618,38 +618,6 @@ async function resolveProjectDir(root: string): Promise<string> {
   }
 }
 
-async function loadFloor(filePath: string, floorId: string): Promise<H5MotaFloor> {
-  const code = await readFile(filePath, "utf8");
-  const sandbox = {
-    main: {
-      floors: {} as Record<string, H5MotaFloor>
-    }
-  };
-  vm.createContext(sandbox);
-  vm.runInContext(code, sandbox, {
-    filename: filePath,
-    timeout: 1000,
-    displayErrors: true
-  });
-  const floor = sandbox.main.floors[floorId];
-  if (!floor) {
-    throw new Error(`Cannot find floor '${floorId}' in ${filePath}`);
-  }
-  return floor;
-}
-
 async function loadVarAssignment<T>(filePath: string, variablePrefix: string): Promise<T> {
-  const code = await readFile(filePath, "utf8");
-  const sandbox: Record<string, unknown> = Object.create(null);
-  vm.createContext(sandbox);
-  vm.runInContext(code, sandbox, {
-    filename: filePath,
-    timeout: 1000,
-    displayErrors: true
-  });
-  const variableName = Object.keys(sandbox).find(key => key.startsWith(variablePrefix));
-  if (!variableName) {
-    throw new Error(`Cannot find variable prefix '${variablePrefix}' in ${filePath}`);
-  }
-  return sandbox[variableName] as T;
+  return variableData(await readFile(filePath, "utf8"), variablePrefix) as T;
 }

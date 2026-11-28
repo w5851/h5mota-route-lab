@@ -1,6 +1,6 @@
 # 宝可梦塔：357 路线复核、两种通用工具与新的上界
 
-2026-11-27，原版 Ver 2.7。审阅对象是 dsh 的 `session-504dc524-cece-42b2-ae7e-c1037be5171b`。以下区分 dsh 交付的路线、我重新做的实验、以及仍未证明的判断。历史测量笔记保留原样。
+2026-11-27 至 28，原版 Ver 2.7。复核了本机 dsh 的 `session-504dc524-cece-42b2-ae7e-c1037be5171b`（45 回合）及 W 的夜间 `session-b642b958-d6e0-44ea-88b4-f7f331c0bf98`（本次快照 27 回合）。以下区分 dsh 的路线、可重现的实验、以及仍未证明的判断。
 
 | 对象 | 有实机见证的下界 | 审阅前的上界 | 加入地图约束后的上界 |
 |---|---:|---:|---:|
@@ -69,6 +69,32 @@
 
 - [固定入口上界](../../target/dsh-route-audit/upper-suffix-prefix6.json) · [全塔上界](../../target/dsh-route-audit/upper-whole-prefix6.json) · [独立核验](../../target/dsh-route-audit/prefix-crosscheck.txt)。
 - [四层地图输出](../../target/dsh-route-audit/wildarea-resources.json) · [MT0 地图输出](../../target/dsh-route-audit/anonstory-mt0-resources.json) · [355 和 357 对账](../../target/dsh-route-audit/battles-355-to-357.json) · [搜索与实机对账](../../target/dsh-route-audit/battles-model-to-engine.json) · [MT0 所在塔的两种战斗记录](../../target/dsh-route-audit/anonstory-battles.json)。
+
+## 6. 本地会话最后九轮：跨塔工具与 DD459No2
+
+全量归档有 5,658 条事件，以 `session/end-seed` 结束。最后九轮不再只讨论宝可梦：调查塔表、比对计步火山和样板塔、尝试 DD459No2，并把工具整理入库。本机的历史 `towers.json` 有 3,876 个不同链接；按“当前MAX为 + 整数”直接重数有 3,741 条匹配，不沿用笔记的 3,599 作为实时统计。更关键的是难度/结局必须逐栏配对。
+
+DD459No2 原塔初始 2100 HP、8 攻、3 防，开场剧情给 1 镐、0 黄钥匙、0 蓝钥匙。源码地图是 53 墙、11 黄门、6 蓝门、28 敌人、52 道具、19 空格。打败 (7,0) 触发“救出dd”。历史试验 671 来自额外赠送钥匙和镐的分支（会话 seq 5212/5226），不能作为真实开局的成绩。以最高攻防估算走到 boss 的费用，也不能证明榜单 109 可破。在这次归档中没找到一条超过 109 的合法通关录像。
+
+工具值得保留，但应查输入来源。旧 `dd_model.mjs` 读的 `dmg_dd.json` 有 28,290 个条目，**全部是异常哨兵 −2**；实际搜索另读 `dmg_dd3.json`，其中 boss 的 8/3 与 15/9 伤害是 7094、2731，但仍有 12 个 −2 和 564 个 −1。旧 `dd_search.mjs` 的判定只看“非 null 且小于 HP”，负哨兵可能被当成负伤害；按位图字节加权求和也会把不同局面并在一起。这个原型适合提出候选，不可以据其搜索失败排除真解。
+
+此次把下载、静态读图与资源可达性连起来，支持分层文件和打包文件，图上区分带开门动画元数据的墙和真正的门，改正用事件文本猜敌人种类的问题。在实际缓存上，DD459No2／HelpSkylink 分别读出 28／34 只敌人、17／0 扇门；其初始楼层在“门墙都不打开”模型下，枚举到两杀分别有 7／18 个集合（各层合计）。换用同一读取器，原宝可梦和《一日登天！》的数值及逐格见证保持一致。[读图库](../../tools/h5mota-adapter/static-project.mjs) · [地图与敌人调查](../../tools/h5mota-generalize/tile-survey.mjs)。
+
+## 7. W 的夜间 goal：一座打平，两座只有模型超分
+
+直接读到了 W 的 dsh 原始归档、仓库和与它分开的工作数据。北京时间 11 月 28 日 10:19 的快照有 6,238 条事件、27 个已结束回合；goal 在启动 24 轮后暂停。W 末次提交 `44f2a7e`。以下榜单为当时的站点条目，未重新宣称是今天的实时纪录。
+
+| 塔 / 成绩栏 | 记录 | 模型与原版证据 |
+|---|---:|---|
+| 1minute／Easy／简单吧 | 82 | 模型批表 82；原版十次规划决策的[执行日志](../../target/dsh-w-audit/working/livemodel_1minute.log)与[结算截图](../../target/dsh-w-audit/working/livemodel_1minute.png)确认为“简单吧，你的分数是82”。**打平**。另有旧 `route_1minute.json` 写 36，不能当作这轮 82 的原生录像。 |
+| MagicLampTower2／消除蓝块（巨型史莱姆） | 100 | 旧提交批表 173，后续工作批表 175；执行开门、破墙后无法到第三个目标，[实机日志](../../target/dsh-w-audit/working/exec2_MagicLampTower2.log)。批处理的 1 属于“闪现模式（吸血鬼）”。本塔两处 boss 坐标、三种模式对应六个榜单结局。 |
+| Orange3 | 52 | 旧表 304、后续 528。实机的首个目标已移动；改走后打到 1 HP，飞行成功，仍未通关。[实机末次日志](../../target/dsh-w-audit/working/exec2_Orange3.log)。 |
+
+[提交的 97 塔批表](../../target/dsh-w-audit/committed/h5mota-batch-win-2026-11-28.json)与[更新的 98 塔工作批表](../../target/dsh-w-audit/working/batch_win.json)都只得 5 个模型解和 2 个模型超分；另一种[可达性目标批表](../../target/dsh-w-audit/committed/h5mota-batch-reach-2026-11-28.json)为 98 塔、0 个解。预算 6 秒和 30 秒搜出同分不证明上界，简化器找不到通关格也不代表原塔无解。判胜应取实际结局/结算；“gameOver 且 HP>0”在自定义事件中不可靠。
+
+W 留下的运行时快照、闭环执行器和首次模型/实机分歧比继续扫一遍全站更有用。神灯塔的箭头素材明确写了 `cannotIn/cannotOut`；“每格自动推走”尚待按键和无输入对照，不能仅从走路抖动推出。建议在这个具体决策点做短实验，见[给 ds 的任务单](../dev/active/ds-mota-next-run.md)。新 [原版自动播放器](../../tools/h5mota-generalize/replay_native.py) 已在宝可梦 357 文件上从头跑通：[运行结果](../../target/dsh-route-audit/native-run-3ea78f44/engine.json)。它支持标准 HP 结算；其他计分形式先适配再算成绩。
+
+**录像如何用于提分。** 357 中沙奈朵一战 61→2（59 伤），甲壳龙 57→17（40 伤）；第四层玛瑙水母也有 46 伤。前两场间有升级补血，不能把战斗节省直接全部算到结算。下一个有价值的对照是固定真实四层尾局，枚举可行的终局顺序／持物／技能／用药：一支先保留幸运蛋冲升级，一支优先减伤，逐场记录当下伤害、下一级经验缺口与最终分。这里是待试假设，不是新增成绩。ds 自行做原版回放验证；Astra 看这几段录像与对照来选择下一个搜索方向。
 
 ## 复现
 
