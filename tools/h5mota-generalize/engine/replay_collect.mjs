@@ -8,7 +8,7 @@ const WORK = process.env.H5MOTA_WORK || ".";
 const name = process.argv[2] || "BlueTower";
 const bx = Number(process.argv[3]), by = Number(process.argv[4]);
 
-const { buildModel } = await import("file:///C:/Users/mobu/Desktop/mota/repo/tools/h5mota-generalize/lib/model.mjs");
+const { buildModel } = await import("../lib/model.mjs");
 const model = buildModel(name);
 const W = model.W, H = model.H;
 const bossCell = by * W + bx;
@@ -125,7 +125,7 @@ if (adj.length) {
   }));
   console.log("ENGINE status", JSON.stringify(st2));
 }
-await page.screenshot({ path: `C:/Users/mobu/Desktop/mota/work/replay_${name}.png` });
+await page.screenshot({ path: path.join(WORK, `replay_${name}.png`) });
 console.log("mismatches count", mismatches.length, JSON.stringify(mismatches.slice(0, 5)));
 
 const out = { name, boss: [bx, by], moves, preBoss, postBoss, modelFinal: exp, mismatches };

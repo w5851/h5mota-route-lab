@@ -1,6 +1,7 @@
 /target/
 **/*.rs.bk
 /tools/h5mota-adapter/node_modules/
+/tools/h5mota-generalize/node_modules/
 /tools/h5mota-adapter/dist/
 examples/h5mota/*/raw/
 examples/h5mota/*/runtime/

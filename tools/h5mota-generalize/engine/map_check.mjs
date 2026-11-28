@@ -1,5 +1,6 @@
 // 全图核对：模型 cell 类型 vs 引擎 getBlock（发现地图/数据不一致）
-import { launch, openTower, startGame } from "./driver.mjs";
+import { launch, openTower, startGame, WORK } from "./driver.mjs";
+import path from "node:path";
 import fs from "node:fs";
 
 const name = process.argv[2] || "BlueTower";
@@ -34,4 +35,4 @@ for (let i = 0; i < engineCells.length; i++) {
   }
 }
 console.log(`total cells ${engineCells.length}, diffs ${diff}`);
-fs.writeFileSync(`C:/Users/mobu/Desktop/mota/work/mapdiff_${name}.json`, JSON.stringify({ engineCells, model: model.cells.map((c) => ({ x: c.x, y: c.y, type: c.type, id: c.type === "enemy" ? c.enemyId : c.type === "item" ? c.itemId : c.id })) }, null, 1));
+fs.writeFileSync(path.join(WORK, `mapdiff_${name}.json`), JSON.stringify({ engineCells, model: model.cells.map((c) => ({ x: c.x, y: c.y, type: c.type, id: c.type === "enemy" ? c.enemyId : c.type === "item" ? c.itemId : c.id })) }, null, 1));

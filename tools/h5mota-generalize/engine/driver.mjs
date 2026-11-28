@@ -16,7 +16,8 @@ export function readJsonVar(text) {
 }
 
 export async function launch(opts = {}) {
-  return chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--mute-audio"] });
+  return chromium.launch({ headless: true, args: ["--disable-dev-shm-usage", "--mute-audio"],
+    ...(process.env.H5MOTA_BROWSER_PATH ? {executablePath:process.env.H5MOTA_BROWSER_PATH} : {}), ...opts });
 }
 
 // 打开塔主页，等待 core 就绪

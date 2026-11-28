@@ -1,6 +1,7 @@
 // 可走性总核对：引擎 noPass vs 模型分类（一次把地图规则对齐）
 import fs from "node:fs";
-import { launch, openTower, startGame } from "./driver.mjs";
+import { launch, openTower, startGame, WORK } from "./driver.mjs";
+import path from "node:path";
 
 const name = process.argv[2] || "AppleHut";
 const { buildModel } = await import(new URL("../lib/model.mjs", import.meta.url).href);
@@ -31,4 +32,4 @@ for (const e of eng) {
 }
 console.log(`mismatches ${rows.length}`);
 for (const r of rows.slice(0, 60)) console.log(`(${r.x},${r.y}) model=${r.model} engine=${r.engine}`);
-fs.writeFileSync(`C:/Users/mobu/Desktop/mota/work/walk_${name}.json`, JSON.stringify({ rows, eng }, null, 1), "utf8");
+fs.writeFileSync(path.join(WORK, `walk_${name}.json`), JSON.stringify({ rows, eng }, null, 1), "utf8");

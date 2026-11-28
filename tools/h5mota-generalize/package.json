@@ -4,11 +4,11 @@
   "type": "module",
   "description": "Playwright driver for h5mota: start a tower, export engine-true damage tables, replay a searched route step by step.",
   "scripts": {
-    "probe-damage": "node probe_dmg.mjs",
-    "verify-walkable": "node verify_walkable.mjs",
-    "replay": "node run_route.mjs"
+    "probe-damage": "node engine/probe_dmg.mjs",
+    "verify-walkable": "node engine/verify_walkable.mjs",
+    "replay": "node engine/run_route.mjs"
   },
   "dependencies": {
-    "playwright": "^1.50.0"
+    "playwright": "1.65.1"
   }
 }

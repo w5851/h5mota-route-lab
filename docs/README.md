@@ -4,6 +4,7 @@ This directory separates durable research context from active implementation rec
 
 ## Start Here
 
+- [本机 dsh 接班入口](dev/active/2026-11-28_dsh-local-handoff.md)：W 的历史与数据、本机路径和启动方式。
 - [ds 跨塔任务单](dev/active/ds-mota-next-run.md)：原版自动回放、交付格式、换塔条件；[长期分工](research/ds-mota-workflow.md)。
 - `dev/active/2026-05-27_route-solver-mvp.md`: active task list and append-only execution record for the current route-solver line.
 - `research/algorithm-map.md`: solver and algorithm option map.
