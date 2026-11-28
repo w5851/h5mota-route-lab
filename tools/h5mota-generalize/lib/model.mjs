@@ -281,7 +281,7 @@ export function buildModel(name, opts = {}) {
         if (id === "redKey") { state.kr++; continue; }
         if (id === "pickaxe") { state.pick++; continue; }
         if (id === "bomb") { state.bomb++; continue; }
-        if (id === "centerFly") { state.fly++; continue; }
+        if (id === "centerFly") { continue; } // 保守化：地图上的飞行器不计入背包，只认真实 inventory（否则会"凭空飞"）
         const fx = itemFx[id];
         if (fx) {
           state.hp += fx.hp || 0;

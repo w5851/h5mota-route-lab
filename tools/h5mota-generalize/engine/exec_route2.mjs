@@ -241,9 +241,9 @@ async function lootReachable(maxItems = 6) {
   }
 }
 
-// 默认不提前全捡：模型按"进入组件即拿到该组件全部道具"记账，提前捡会让账目对不上
-if (process.env.NO_PICKUP === "1") console.log("[skip] NO_PICKUP=1，不提前拾取");
-else await pickupStartComp();
+// 先把"当前可达的道具"全部吃干净：这样模型看到的 initial（钥匙/镐/炸弹/飞行器）
+// 就是真实背包，配合"模型不再凭空记飞行器"才不会出现"凭空飞"。
+await lootReachable(60);
 let d = await dump();
 console.log(`[pickup] hp=${d.hero.hp} atk=${d.hero.atk} def=${d.hero.def} tools=${JSON.stringify(d.items.tools)}`);
 
@@ -314,7 +314,7 @@ while (guard++ < 60) {
       const fin = await getState(page);
       console.log(`  ${step.kind}:${step.id}(${step.x},${step.y}) -> hp=${fin.hp} atk=${fin.atk} def=${fin.def}${fin.gameOver ? (fin.win ? " WIN" : " DEAD") : ""}`);
       idx++;
-      await lootReachable(4); // 走完一步就把可达道具吃掉，跟模型的"进入组件即拿到"对齐
+      await lootReachable(Number(process.env.LOOT_MAX || 40)); // 走完一步就把可达道具吃掉（不设小上限，避免漏掉飞行器）
       continue;
     }
   }
