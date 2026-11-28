@@ -53,19 +53,56 @@ for (const [i, act] of plan.entries()) {
     break;
   }
 }
+// 除逐个动作对账外，还必须机器检查这四件事，任何一项不满足都不算通过：
+//   1) 录像步数 == 计划键数（少一步就是截断，旧版会漏过去）
+//   2) 最后一步的引擎状态 == 计划末状态（位置/HP/攻/防/金/钥匙/鞋/计数）
+//   3) 录像里没有中断/失败标记
+//   4) 每个动作边界都有对应的引擎快照（缺快照 = 没有真正执行到）
+const keysInPlan = plan.reduce((n, a) => n + (a.keys || []).length, 0);
+const missingSnapshots = [];
+{
+  let c = -1;
+  for (const [i, act] of plan.entries()) {
+    const keys = act.keys || [];
+    if (!keys.length) continue;
+    c += keys.length;
+    if (!after.has(c)) missingSnapshots.push({ index: i, keyCursor: c });
+  }
+}
+const lastExpect = plan.length ? plan[plan.length - 1].expect : null;
+const finalEngine = steps.length ? steps[steps.length - 1].after : null;
+const finalDiffs = [];
+if (lastExpect && finalEngine) {
+  for (const k of ["x", "y", "hp", "atk", "def", "money", "cishu", "huoshan"]) {
+    if (finalEngine[k] !== lastExpect[k]) finalDiffs.push(`${k} ${finalEngine[k]} != ${lastExpect[k]}`);
+  }
+} else if (lastExpect) {
+  finalDiffs.push("probe has no final state");
+}
+const failedSteps = steps.map((s, i) => ({ i, s })).filter(({ s }) => s.failed || s.error || s.blocked);
+const acceptance = {
+  stepCountMatches: steps.length === keysInPlan,
+  finalStateMatches: finalDiffs.length === 0,
+  noFailedSteps: failedSteps.length === 0,
+  allSnapshotsPresent: missingSnapshots.length === 0,
+};
 const report = {
-  schema: 1,
+  schema: 2,
   candidate: candidatePath,
   probe: probePath,
   actionsCompared: rows.length,
   actionsInPlan: plan.length,
-  keysInPlan: plan.reduce((n, a) => n + (a.keys || []).length, 0),
+  keysInPlan,
   keysExecuted: steps.length,
-  complete: !firstDivergence,
+  complete: !firstDivergence && Object.values(acceptance).every(Boolean),
+  acceptance,
+  finalDiffs,
+  missingSnapshots,
+  failedSteps: failedSteps.map(({ i, s }) => ({ step: i, key: s.key, error: s.error || s.failed || s.blocked })),
   firstDivergence,
   rows,
 };
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, JSON.stringify(report, null, 1) + "\n", "utf8");
-console.log(JSON.stringify({ out: outPath, complete: report.complete, actionsCompared: rows.length,
-  keysExecuted: steps.length, firstDivergence }, null, 1));
+console.log(JSON.stringify({ out: outPath, complete: report.complete, acceptance, actionsCompared: rows.length,
+  keysInPlan, keysExecuted: steps.length, finalDiffs, firstDivergence }, null, 1));

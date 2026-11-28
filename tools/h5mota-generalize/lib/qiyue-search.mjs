@@ -10,6 +10,7 @@
 // 未建模的脚本（man / coin / blueJewel / specialDoor）不进动作集，只作为缺口统计。
 import { battleDamage, keyOfDoor, zoneDamageMap } from "./qiyue.mjs";
 import { aliveUpperBound, makeBounds } from "./qiyue-bounds.mjs";
+import { accessFronts, buildAccessGraph } from "./qiyue-regions.mjs";
 
 const ALL_DIRS = ["up", "down", "left", "right"];
 const DELTA = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
@@ -84,9 +85,19 @@ export function makeSearchWorld(load) {
     }
   }
   const startRegion = regionOf[load.initial.loc.y * W + load.initial.loc.x];
+  // 商人格：脚本在 floors.events 里（choices），不是 obj，所以要单独注册；同一个商人可反复买。
+  const merchantByCell = new Map();
+  for (const [loc, m] of Object.entries(load.merchants || {})) {
+    const [mx, my] = loc.split(",").map(Number);
+    merchantByCell.set(my * W + mx, m);
+  }
+  // coin：持有时战斗金币翻倍（functions.js: `if (core.hasItem("coin")) money *= 2;`），
+  // 旧模型误把它当成一次性 +1 金。
+  let coinBit = null;
+  for (let i = 0; i < load.cells.length; i++) if (load.cells[i].id === "coin") coinBit = itemIds.get(i) ?? null;
 
   return { load, W, H, itemIds, enemyIds, doorIds, stallIds, scriptDoorIds, opensByEnemy, stallByCell,
-    regionOf, nRegions, startRegion, zoneCache: new Map() };
+    regionOf, nRegions, startRegion, merchantByCell, coinBit, zoneCache: new Map() };
 }
 
 export function zoneAt(world, huoshan) {
@@ -120,7 +131,10 @@ export function walkable(world, state, x, y) {
 }
 
 // Dijkstra over (格, 朝向)。返回 cost 数组和查询函数。
-export function moveCosts(world, state) {
+export function moveCosts(world, state, opts = {}) {
+  // opts.noJumps：只算“完全不跳”的走法。用来在鞋子不够时提供一条“多花血、不花鞋”的备选路径
+  // （review 2026-11-28 反例：只有 1 双鞋时，跳跃路线被整体丢弃，连走路的备选都没了）。
+  const allowJumps = opts.noJumps ? false : true;
   // zoneScale=0 是“反事实探针”：把领域伤害关掉，用来分辨“够不到”和“扛不住”哪个是瓶颈。
   const zoneScale = world.zoneScale ?? 1;
   const zone = zoneScale === 0 ? EMPTY_ZONE : zoneAt(world, state.huoshan);
@@ -164,7 +178,10 @@ export function moveCosts(world, state) {
         const t = cellAt(world, nx, ny);
         const arrowIn = arrowDirOf(t);
         if (arrowIn && arrowIn !== name) continue;                // 逆着箭头进不去
-        const nc = base + (zone.get(nx + "," + ny) || 0) * zoneScale;
+        // 领域伤害按 0 截断：huoshan 很低而 range 很大时公式会给出负值（引擎里等于回血），
+        // 负权会让 Dijkstra 进入无限松弛——这里只把领域当“不花血”，不当回血来源。
+        const stepCost = Math.max(0, (zone.get(nx + "," + ny) || 0)) * zoneScale;
+        const nc = base + stepCost;
         if (nc < state.hp) {
           const k = keyOf(nx, ny, di);
           const nj = jumps[cur];
@@ -179,7 +196,7 @@ export function moveCosts(world, state) {
       // 跳跃：中间格不可走（否则直接走就行），落点必须完全没有图块。
       // 实测（qiyue-exec-20261128-d 第 73 键）：跨过钥匙门时会把门顺手开掉——消耗对应钥匙并计一次开门。
       // 所以中间是钥匙门时，必须真的握着那把钥匙才允许跳。
-      if (state.shoes > 0 && !canWalk) {
+      if (allowJumps && state.shoes > 0 && !canWalk) {
         const midCell = ny * world.W + nx;
         const midDoorBit = world.doorIds.get(midCell);
         const midDoor = midDoorBit != null && !bit(state.opened, midDoorBit) ? cellAt(world, nx, ny) : null;
@@ -198,40 +215,45 @@ export function moveCosts(world, state) {
 }
 
 // 走到某格的最小代价（朝向不重要：交互键自己会把勇士转向目标）
-const arriveAt = (mc, world, state, x, y, { standOk = true } = {}) => {
+const arriveAt = (mc, world, state, x, y, { standOk = true, mcNoJump = null, shoes = Infinity } = {}) => {
   // 站位格不能是“还没捡的道具格”：站上去就等于把它捡了，模型还没走那个动作。
   const cellIdx = y * world.W + x;
   if (standOk && world.itemIds.has(cellIdx) && !bit(state.taken, world.itemIds.get(cellIdx))) return null;
   let best = null;
-  for (let d = 0; d < 4; d++) {
-    const k = mc.keyOf(x, y, d);
-    const c = mc.cost[k];
-    if (!Number.isFinite(c)) continue;
-    if (!best || c < best.cost) best = { cost: c, dir: d, key: k };
-  }
+  const consider = (src, srcName) => {
+    for (let d = 0; d < 4; d++) {
+      const k = src.keyOf(x, y, d);
+      const c = src.cost[k];
+      if (!Number.isFinite(c)) continue;
+      if (src.jumps[k] > shoes) continue;                 // 鞋子不够的路径直接排掉，而不是整体作废
+      if (!best || c < best.cost) best = { cost: c, dir: d, key: k, mc: src, via: srcName };
+    }
+  };
+  consider(mc, "jump");
+  if (mcNoJump) consider(mcNoJump, "walk");
   return best;
 };
 
-const bestFacing = (mc, world, state, sx, sy, x, y) => {
-  const best = arriveAt(mc, world, state, x, y, { standOk: false });
+const bestFacing = (mc, world, state, sx, sy, x, y, extra = {}) => {
+  const best = arriveAt(mc, world, state, x, y, { standOk: false, ...extra });
   if (!best) return null;
-  const built = pathTo(mc, world, mc.keyOf(sx, sy, mc.startDir), best.key);
+  const built = pathTo(best.mc, world, best.mc.keyOf(sx, sy, best.mc.startDir), best.key);
   return { ...best, path: built.steps, jumps: built.jumps, jumpMids: built.jumpMids };
 };
 
 // 站到目标格的某一侧并按该方向键交互（打怪/开门/买摊位）
-const bestApproach = (mc, world, state, sx, sy, tx, ty) => {
+const bestApproach = (mc, world, state, sx, sy, tx, ty, extra = {}) => {
   let best = null;
   for (let d = 0; d < 4; d++) {
     const name = ALL_DIRS[d];
     const [dx, dy] = DELTA[name];
     const px = tx - dx, py = ty - dy;
-    const arr = arriveAt(mc, world, state, px, py);
+    const arr = arriveAt(mc, world, state, px, py, extra);
     if (!arr) continue;
-    if (!best || arr.cost < best.cost) best = { cost: arr.cost, dir: d, key: arr.key, standX: px, standY: py };
+    if (!best || arr.cost < best.cost) best = { cost: arr.cost, dir: d, key: arr.key, standX: px, standY: py, mc: arr.mc };
   }
   if (!best) return null;
-  const built = pathTo(mc, world, mc.keyOf(sx, sy, mc.startDir), best.key);
+  const built = pathTo(best.mc, world, best.mc.keyOf(sx, sy, best.mc.startDir), best.key);
   return { ...best, path: built.steps, jumps: built.jumps, jumpMids: built.jumpMids };
 };
 
@@ -262,13 +284,16 @@ function pathTo(mc, world, startKey, endKey) {
 
 export function expandQiyue(world, state) {
   const mc = moveCosts(world, state);
+  // 同一状态下再算一份“绝不跳”的走法：两条路径（血多/鞋多）互相取舍，不能只剩一条。
+  const mcNJ = moveCosts(world, state, { noJumps: true });
+  const extra = { mcNoJump: mcNJ, shoes: state.shoes ?? 0 };
   const out = [];
   for (let i = 0; i < world.load.cells.length; i++) {
     const c = world.load.cells[i];
     if (!c.id) continue;
     const x = c.x, y = c.y;
     if (world.itemIds.has(i) && !bit(state.taken, world.itemIds.get(i))) {
-      const st = bestFacing(mc, world, state, state.x, state.y, x, y);
+      const st = bestFacing(mc, world, state, state.x, state.y, x, y, extra);
       if (st) out.push({ kind: "item", cell: i, x, y, id: c.id, cost: st.cost, dir: st.dir, path: st.path, jumps: st.jumps, jumpMids: st.jumpMids,
         bit: world.itemIds.get(i) });
       continue;
@@ -277,7 +302,7 @@ export function expandQiyue(world, state) {
       const stall = world.stallByCell.get(i);
       const stage = bit(state.stage, stall.bit) ? 1 : 0;
       const price = stage === 0 ? stall.price1 : stall.price2;
-      const st = bestApproach(mc, world, state, state.x, state.y, x, y);
+      const st = bestApproach(mc, world, state, state.x, state.y, x, y, extra);
       if (st && price != null && state.money >= price) {
         out.push({ kind: "stall", cell: i, x, y, id: c.id, cost: st.cost, dir: st.dir, path: st.path,
           stand: [st.standX, st.standY], jumps: st.jumps, jumpMids: st.jumpMids, bit: stall.bit,
@@ -286,13 +311,27 @@ export function expandQiyue(world, state) {
       continue;
     }
     if (world.enemyIds.has(i) && !bit(state.killed, world.enemyIds.get(i))) {
-      const st = bestApproach(mc, world, state, state.x, state.y, x, y);
+      const st = bestApproach(mc, world, state, state.x, state.y, x, y, extra);
       if (st) out.push({ kind: "enemy", cell: i, x, y, id: c.enemyId || c.id, cost: st.cost, dir: st.dir,
         path: st.path, jumps: st.jumps, jumpMids: st.jumpMids, bit: world.enemyIds.get(i), stand: [st.standX, st.standY] });
       continue;
     }
+    if (world.merchantByCell.has(i)) {
+      // 商人（老人）：按一次键出选项，选完会自动 revisit，可以反复买。只有钱够的选项才是合法动作。
+      const m = world.merchantByCell.get(i);
+      const st = bestApproach(mc, world, state, state.x, state.y, x, y, extra);
+      if (st) {
+        for (const [oi, o] of m.options.entries()) {
+          if (state.money < o.price) continue;
+          out.push({ kind: "merchant", cell: i, x, y, id: c.id, option: oi, label: o.label, price: o.price,
+            gain: o.gain, cost: st.cost, dir: st.dir, path: st.path, stand: [st.standX, st.standY],
+            jumps: st.jumps, jumpMids: st.jumpMids });
+        }
+      }
+      continue;
+    }
     if (world.doorIds.has(i) && !bit(state.opened, world.doorIds.get(i))) {
-      const st = bestApproach(mc, world, state, state.x, state.y, x, y);
+      const st = bestApproach(mc, world, state, state.x, state.y, x, y, extra);
       if (st) out.push({ kind: "door", cell: i, x, y, id: c.id, key: keyOfDoor(c.id), cost: st.cost, dir: st.dir,
         path: st.path, jumps: st.jumps, jumpMids: st.jumpMids, bit: world.doorIds.get(i), stand: [st.standX, st.standY] });
     }
@@ -432,6 +471,29 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
     applyCrossed(nx);
     return { state: markRegion(nx) };
   }
+  if (a.kind === "merchant") {
+    // 实测（review 2026-11-28）：买钥匙会 +1 计数（钥匙是 item 获取，触发 afterGetItem→shengji），
+    // 买 200HP 不计数（只改 status:hp）。商人不会让勇士移动，可以反复买。
+    const nx = { ...cur, hp: cur.hp - a.cost, money: cur.money - a.price, shoes: cur.shoes - jumpsNeeded,
+      x: a.stand ? a.stand[0] : cur.x, y: a.stand ? a.stand[1] : cur.y, dir: a.dir,
+      depth: cur.depth + 1, parent: cur, via: { ...a } };
+    if (a.gain.kind === "hp") nx.hp += a.gain.amount;
+    else if (a.gain.id === "yellowKey") nx.ky += a.gain.amount;
+    else if (a.gain.id === "blueKey") nx.kb += a.gain.amount;
+    else if (a.gain.id === "redKey") nx.kr += a.gain.amount;
+    else applyEffect(nx, { kind: "tool", key: a.gain.id, amount: a.gain.amount });
+    // 商人本身不是计数事件：只有“买到钥匙”这一下（afterGetItem）算 1 次；顺手跨过的门照常各算 1 次。
+    for (const c2 of openedNow) {
+      nx.opened = setBit(nx.opened, c2.bit);
+      if (c2.key === "yellowKey") nx.ky -= 1;
+      else if (c2.key === "blueKey") nx.kb -= 1;
+      else if (c2.key === "redKey") nx.kr -= 1;
+    }
+    if (openedNow.length || a.gain.kind === "item") {
+      Object.assign(nx, withCountN(nx, openedNow.length + (a.gain.kind === "item" ? 1 : 0)));
+    }
+    return { state: markRegion(nx) };
+  }
   if (a.kind === "door") {
     const have = a.key === "yellowKey" ? cur.ky : a.key === "blueKey" ? cur.kb : a.key === "redKey" ? cur.kr : 0;
     if ((have || 0) <= 0) return { reject: "no key" };
@@ -445,9 +507,13 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
   if (a.kind === "enemy") {
     const enemy = load.enemys[a.id];
     const dmg = battleDamage(enemy, { hp: cur.hp - a.cost, atk: cur.atk, def: cur.def, mdef: cur.mdef, items: {} }, load.values);
-    if (!dmg || a.cost + dmg.damage >= cur.hp) return { reject: "cannot win" };
-    const battleCost = world.ignoreDamage ? 0 : dmg.damage;
-    const nx = { ...cur, hp: cur.hp - a.cost - battleCost, money: cur.money + (Number(enemy.money) || 0),
+    // 反事实模式（ignoreDamage）下，战斗伤害本来就是 0，所以也不能用“会打死我”当拒绝理由，
+    // 否则“无限血”实验仍然会被真实伤害挡住（review 2026-11-28 指出）。
+    const battleCost = world.ignoreDamage ? 0 : (dmg ? dmg.damage : Infinity);
+    if (!dmg || a.cost + battleCost >= cur.hp) return { reject: "cannot win" };
+    const hasCoin = world.coinBit != null && bit(cur.taken, world.coinBit);
+    const earned = (Number(enemy.money) || 0) * (hasCoin ? 2 : 1);
+    const nx = { ...cur, hp: cur.hp - a.cost - battleCost, money: cur.money + earned,
       shoes: cur.shoes - jumpsNeeded,
       x: a.stand ? a.stand[0] : cur.x, y: a.stand ? a.stand[1] : cur.y, dir: a.dir,
       killed: setBit(cur.killed, a.bit), depth: cur.depth + 1, parent: cur,
@@ -512,6 +578,36 @@ export function searchQiyue(load, options = {}) {
   start.regionMask = start.regionMask || (world.startRegion >= 0 ? (1n << BigInt(world.startRegion)) : 0n);
   // 上界剪枝：攻防上限不够 27、或血量上限连 boss 的下界伤害（18312）都不到的状态，永远赢不了。
   const bounds = options.bounds === false ? null : makeBounds(load, world, load.enemys[boss.id]);
+  // 到“最近的宝石摊位所在区块”的最省 (鞋,钥匙) 代价：从每个区块各跑一次标签扩散。
+  let jewelCost = null;
+  if (options.heuristic === "access2") {
+    const graph = buildAccessGraph(load, world);
+    const jewelRegions = new Set();
+    // 摊位格不可走，按邻接区块归属
+    for (const [cell, stall] of world.stallByCell) {
+      if (!/Jewel/.test(stall.reward || "")) continue;
+      const cx2 = cell % world.W, cy2 = (cell / world.W) | 0;
+      for (const [dx2, dy2] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+        const nx2 = cx2 + dx2, ny2 = cy2 + dy2;
+        if (nx2 < 0 || ny2 < 0 || nx2 >= world.W || ny2 >= world.H) continue;
+        const rr = world.regionOf[ny2 * world.W + nx2];
+        if (rr >= 0) jewelRegions.add(rr);
+      }
+    }
+    jewelCost = new Array(world.nRegions).fill(null);
+    for (let r = 0; r < world.nRegions; r++) {
+      if (jewelRegions.has(r)) { jewelCost[r] = 0; continue; }
+      const front = accessFronts(graph, r, { shoes: 12, keys: 26 });
+      let best = null;
+      for (const jr of jewelRegions) {
+        for (const l of front[jr] || []) {
+          const c2 = l.shoes * 1 + l.keys * 3;
+          if (best == null || c2 < best) best = c2;
+        }
+      }
+      jewelCost[r] = best;
+    }
+  }
   const boundAlive = (s) => !bounds || aliveUpperBound(s, bounds);
   // “最好的状态”按“曾经进过堆的”算，不能只看 popped：
   // beam 截断会让好状态留在堆里没被弹出，否则同一配置换个预算就会报出更差的结果。
@@ -525,12 +621,22 @@ export function searchQiyue(load, options = {}) {
     // access：先追求“进过几个区块”，再看鞋子/钥匙，最后才是攻防。
     // 依据是反事实实验（docs/dev/active/2026-11-28_qiyue-counterfactual.md）：血量无限时攻也只到 13，
     // 因为 26 个摊位全在别的区块里，而起始口袋只有 2 格。
+    // access2：在 access 的基础上把“离最近的宝石摊位还差几双鞋/几把钥匙”变成梯度。
+    // 距离来自区块图的 Pareto 前沿（qiyue_access.mjs 的同一套算法），只当启发式用，不参与判定。
+    if (options.heuristic === "access2" && jewelCost) {
+      const here = world.regionOf[(s.y ?? 0) * world.W + (s.x ?? 0)];
+      const dist = here >= 0 && jewelCost[here] != null ? jewelCost[here] : 99;
+      let visited = 0, m = s.regionMask || 0n;
+      while (m) { if (m & 1n) visited++; m >>= 1n; }
+      return -visited * 1e8 + dist * 1e7 - (s.shoes || 0) * 1e5 - ((s.ky || 0) + (s.kb || 0) + (s.kr || 0)) * 1e4
+        - (s.atk - 10) * 50 - (s.def - 10) * 50 + Math.max(0, 400 - s.hp) * 10 - s.depth * 0.01;
+    }
     if (options.heuristic === "access") {
       let visited = 0, m = s.regionMask || 0n;
       while (m) { if (m & 1n) visited++; m >>= 1n; }
       const keys = (s.ky || 0) + (s.kb || 0) + (s.kr || 0);
       return -visited * 1e8 - (s.shoes || 0) * 1e5 - keys * 1e4
-        - (s.atk - 10) * 50 - (s.def - 10) * 50 - Math.max(0, 400 - s.hp) * 10 + s.depth * 0.01;
+        - (s.atk - 10) * 50 - (s.def - 10) * 50 + Math.max(0, 400 - s.hp) * 10 - s.depth * 0.01;
     }
     // 实测（2026-11-28 第二轮）：E300 hp 18313 / atk 28 / def 26。
     //   atk 26 → 打不动；atk 27 → 1 伤/回合 × 18313 回合 = 18312 伤害；
@@ -548,7 +654,10 @@ export function searchQiyue(load, options = {}) {
     // huoshan 是全局敌人：每 5 次计数 +1 级，领域范围与每格伤害一起涨，走过的每一步都更贵。
     // 同样的攻防，huoshan 更低的路线一定更好，所以显式扣分（否则搜索会先花掉计数事件再想走路）。
     const volcanoCost = (s.huoshan || 0) * 3e5;
-    return -progress * 1e6 - volcanoCost - hpGap * 1e4 - s.hp * 10 - moneyUseful * 100 + s.depth * 0.01;
+    // 堆取最小值，所以“坏”必须是正项、“好”必须是负项。
+    // 之前 volcanoCost / hpGap 写成了负项，等于优先取“火山更高、血更少”的状态——排序符号反了。
+    const toGo = (atkNeed - Math.min(s.atk, atkNeed)) * 1000 + (defNeed - Math.min(s.def, defNeed)) * 1000;
+    return toGo * 1e6 + volcanoCost + hpGap * 1e4 - s.hp * 10 - moneyUseful * 100 - s.depth * 0.01;
   };
   let best = null;
   let bestPartial = null;
@@ -637,6 +746,18 @@ export function reconstructQiyue(state) {
   }
   return chain.reverse();
 }
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

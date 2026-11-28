@@ -11,6 +11,7 @@
 // 这一层只解决“计数”和“领域”两件事。商店、跳跃靴、岩浆、脚本事件一律走 unsupported 缺口，绝不
 // 用静态高分冒充路线。
 import { readFileSync } from "node:fs";
+import { parseMerchants } from "./qiyue-merchant.mjs";
 import { join } from "node:path";
 
 const readEval = (file) => {
@@ -57,6 +58,7 @@ export function loadQiyue({ runtimePath, projectDir }) {
     itemEffect: itemsJs.itemEffect || {},
     afterBattle: dump.afterBattle || {},
     stalls: parseStalls(floor),
+    merchants: parseMerchants(floor),
     scriptOpens: parseScriptOpens(floor),
     initial: {
       hp: dump.hero.hp, atk: dump.hero.atk, def: dump.hero.def, mdef: dump.hero.mdef || 0,
@@ -386,6 +388,7 @@ export function expandTokens(keys) {
   }
   return out;
 }
+
 
 
 
