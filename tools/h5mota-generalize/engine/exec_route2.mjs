@@ -109,11 +109,14 @@ async function walkPath(p) {
 // 一步一重算的走路：箭头/传送带会强制位移，每走一格都按实际位置重新找路
 async function walkTo(target, dIn) {
   const allowArrow = process.env.ALLOW_ARROW === "1";
-  for (let iter = 0; iter < 80; iter++) {
+  let lastPos = -1, stuck = 0;
+  for (let iter = 0; iter < 60; iter++) {
     const d = await dump();
     const pass = d.cells.map((c) => !c.noPass && (allowArrow || !c.isArrow));
     const from = d.hero.loc.y * d.W + d.hero.loc.x;
     if (from === target) return true;
+    // 位置没变（被挡住/被传送带推回原处）连续 3 次就放弃，交给上层重规划
+    if (from === lastPos) { if (++stuck >= 3) return false; } else { stuck = 0; lastPos = from; }
     if (from >= 0 && from < pass.length) pass[from] = true;
     if (target >= 0 && target < pass.length) pass[target] = true;
     const p = bfs(pass, d.W, d.H, from, target);
@@ -121,7 +124,7 @@ async function walkTo(target, dIn) {
     const next = p[1];
     const dir = next - from === 1 ? "right" : next - from === -1 ? "left" : next - from === d.W ? "down" : "up";
     await moveStep(page, dir);
-    await page.waitForTimeout(55);
+    await page.waitForTimeout(allowArrow ? 170 : 60);
   }
   return false;
 }
