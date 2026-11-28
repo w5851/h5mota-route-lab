@@ -1,0 +1,137 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { expandQiyue, makeSearchWorld, moveCosts, reconstructQiyue, searchQiyue } from "../lib/qiyue-search.mjs";
+
+const ENEMYS = {
+  greenSlime: { hp: 10, atk: 5, def: 0, money: 2, special: 0 },
+  BOSS: { hp: 55, atk: 20, def: 0, money: 0, special: 0 },
+  AURA: { hp: 999, atk: 99, def: 99, money: 0, special: 15, range: 1, value: 2, zoneSquare: true },
+};
+const VALUES = { redPotion: 150, bluePotion: 300, yellowPotion: 500, greenPotion: 800, redJewel: 1, blueJewel: 1, greenJewel: 5 };
+const ITEM_EFFECT = { redJewel: "core.status.hero.atk += core.values.redJewel * ratio" };
+
+function build(w, h, puts, { hp = 100, money = 5, stalls = {}, scriptOpens = {}, enemys = ENEMYS } = {}) {
+  const cell = (x, y, patch = {}) => ({ x, y, id: "", cls: "", noPass: false, trigger: null, keys: null,
+    enemyId: null, cannotOut: null, cannotIn: null, ...patch });
+  const cells = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) cells.push(cell(x, y));
+  for (const [x, y, patch] of puts) cells[y * w + x] = cell(x, y, patch);
+  return {
+    tower: "fixture", W: w, H: h, cells, enemys, values: VALUES, itemEffect: ITEM_EFFECT, stalls, scriptOpens,
+    at: (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? null : cells[y * w + x]),
+    initial: { hp, atk: 10, def: 10, mdef: 0, money, keys: { yellowKey: 0, blueKey: 0, redKey: 0 },
+      tools: {}, loc: { x: 0, y: 0 }, cishu: 0, huoshan: 0 },
+    afterBattle: {},
+  };
+}
+
+// A one-row corridor so the door really blocks: key -> jewel -> door -> slime -> boss = 5 counting events.
+const corridor = (withKey = true) => build(6, 1, [
+  ...(withKey ? [[1, 0, { id: "yellowKey", cls: "items", trigger: "getItem" }]] : []),
+  [2, 0, { id: "redJewel", cls: "items", trigger: "getItem" }],
+  [3, 0, { id: "yellowDoor", cls: "animates", trigger: "openDoor", noPass: true, keys: ["yellowKey"] }],
+  [4, 0, { id: "greenSlime", cls: "enemys", noPass: true, trigger: "battle", enemyId: "greenSlime" }],
+  [5, 0, { id: "BOSS", cls: "enemys", noPass: true, trigger: "battle", enemyId: "BOSS" }],
+]);
+
+test("fixture: the search takes the key before the door and reaches the boss", () => {
+  const load = corridor(true);
+  const res = searchQiyue(load, { boss: { x: 5, y: 0, id: "BOSS" }, maxPops: 4000 });
+  assert.ok(res.best, "a legal route to the boss must be found");
+  const chain = reconstructQiyue(res.best);
+  const order = chain.map((c) => `${c.kind}:${c.id}`);
+  assert.deepEqual(order, ["item:yellowKey", "item:redJewel", "door:yellowDoor", "enemy:greenSlime", "enemy:BOSS"],
+    "key -> jewel -> door -> slime -> boss: " + order.join(" > "));
+  assert.equal(res.best.huoshan, 1, "the 5th counting event raises 火山");
+  assert.equal(res.best.cishu, 0);
+  assert.equal(res.best.atk, 11, "the jewel adds 1 atk");
+  assert.equal(res.best.money, 7, "the slime pays 2 gold");
+});
+
+test("fixture: a door without the key stays shut", () => {
+  const load = build(6, 1, [
+    [2, 0, { id: "redJewel", cls: "items", trigger: "getItem" }],
+    [3, 0, { id: "yellowDoor", cls: "animates", trigger: "openDoor", noPass: true, keys: ["yellowKey"] }],
+    [4, 0, { id: "greenSlime", cls: "enemys", noPass: true, trigger: "battle", enemyId: "greenSlime" }],
+    [5, 0, { id: "BOSS", cls: "enemys", noPass: true, trigger: "battle", enemyId: "BOSS" }],
+  ]);
+  const res = searchQiyue(load, { boss: { x: 5, y: 0, id: "BOSS" }, maxPops: 2000 });
+  assert.equal(res.best, null, "without a key the boss is unreachable");
+});
+
+test("fixture: 领域 charges HP per step and scales with 火山", () => {
+  // Aura parked at (2,0) on a 5x3 floor; its square ring covers row 0/1 around it.
+  const load = build(5, 3, [[2, 0, { id: "AURA", cls: "enemys", noPass: true, trigger: "battle", enemyId: "AURA" }]]);
+  const world = makeSearchWorld(load);
+  const base = { x: 0, y: 1, dir: 0, hp: 100, shoes: 0, taken: 0n, killed: 0n, opened: 0n, bought: 0n,
+    huoshan: 0, atk: 10, def: 10, money: 5 };
+  const mc0 = moveCosts(world, base);
+  assert.equal(mc0.cost[mc0.keyOf(1, 1, 3)], 2, "(1,1) sits in the square ring around (2,0): (0-1+2)*2");
+  assert.equal(mc0.cost[mc0.keyOf(1, 2, 3)], 0, "(1,2) is outside the range-1 square");
+  const mc1 = moveCosts(world, { ...base, huoshan: 1 });
+  assert.equal(mc1.cost[mc1.keyOf(1, 1, 3)], 4, "the same ring cell costs (1-1+2)*2 = 4 at 火山 1");
+});
+
+test("fixture: expansion only offers modelled actions", () => {
+  const load = corridor(true);
+  const world = makeSearchWorld(load);
+  const start = { x: 0, y: 0, dir: 0, hp: 100, atk: 10, def: 10, money: 5, shoes: 0, ky: 0, kb: 0, kr: 0,
+    taken: 0n, killed: 0n, opened: 0n, cishu: 0, huoshan: 0 };
+  const actions = expandQiyue(world, start);
+  const kinds = new Set(actions.map((a) => a.kind));
+  assert.ok(kinds.has("item"), "items are offered");
+  // 门的站位格是 (2,0) 的宝石：还没捡就站不上去，所以开局不该给这个动作
+  assert.ok(!kinds.has("door"), "the door is not approachable while its stand cell still holds an item");
+  // 走廊里 (1,0) 是钥匙、(2,0) 是宝石；先把这两格走完，门才有站位
+  const keyBit = 1n << BigInt(world.itemIds.get(0 * world.W + 1));
+  const jewelBit = 1n << BigInt(world.itemIds.get(0 * world.W + 2));
+  const afterJewel = expandQiyue(world, { ...start, taken: keyBit | jewelBit });
+  assert.ok(new Set(afterJewel.map((a) => a.kind)).has("door"), "after taking the jewel the door becomes approachable");
+  assert.ok(!kinds.has("shop"), "this fixture has no shop");
+  for (const a of actions) assert.ok(["item", "enemy", "door", "shop"].includes(a.kind), "unknown action " + a.kind);
+});
+
+
+
+test("fixture: a two-stage stall charges 3 then 6 and closes", () => {
+  const load = build(4, 1, [
+    [1, 0, { id: "redJewel", cls: "items", noPass: true, trigger: "action" }],
+    [3, 0, { id: "BOSS", cls: "enemys", noPass: true, trigger: "battle", enemyId: "BOSS" }],
+  ], {
+    money: 10,
+    enemys: { BOSS: { hp: 60, atk: 20, def: 0, money: 0, special: 0 } },
+    stalls: { "1,0": { loc: "1,0", reward: "redJewel", price1: 3, price2: 6, closesAfterFirst: false } },
+  });
+  const res = searchQiyue(load, { boss: { x: 3, y: 0, id: "BOSS" }, maxPops: 4000 });
+  assert.ok(res.best, "buying two jewels must make the boss affordable");
+  const chain = reconstructQiyue(res.best);
+  const stalls = chain.filter((c) => c.kind === "stall");
+  assert.equal(stalls.length, 2, "two purchases: " + chain.map((c) => `${c.kind}:${c.price ?? c.id}`).join(" > "));
+  assert.deepEqual(stalls.map((s) => s.price), [3, 6], "first 3 gold, second 6 gold");
+  assert.deepEqual([stalls[0].after.x, stalls[0].after.y], [0, 0], "a purchase never moves the hero (measured)");
+  assert.deepEqual([stalls[1].after.x, stalls[1].after.y], [0, 0], "still no movement on the second purchase");
+  assert.equal(res.best.atk, 12, "both jewels add 1 atk each");
+  assert.equal(res.best.money, 1, "10 - 3 - 6 = 1");
+});
+
+test("fixture: killing a king opens its specialDoor", () => {
+  const load = build(4, 1, [
+    [1, 0, { id: "blackKing", cls: "enemys", noPass: true, trigger: "battle", enemyId: "blackKing" }],
+    [2, 0, { id: "specialDoor", cls: "terrains", noPass: true, trigger: "openDoor" }],
+    [3, 0, { id: "BOSS", cls: "enemys", noPass: true, trigger: "battle", enemyId: "BOSS" }],
+  ], {
+    enemys: { blackKing: { hp: 5, atk: 0, def: 0, money: 3, special: 0 },
+      BOSS: { hp: 5, atk: 0, def: 0, money: 0, special: 0 } },
+    scriptOpens: { "1,0": ["2,0"] },
+  });
+  const res = searchQiyue(load, { boss: { x: 3, y: 0, id: "BOSS" }, maxPops: 4000 });
+  assert.ok(res.best, "the script-opened door must let the hero through");
+  const order = reconstructQiyue(res.best).map((c) => `${c.kind}:${c.id}`);
+  assert.deepEqual(order, ["enemy:blackKing", "enemy:BOSS"], "king first, then the boss: " + order.join(" > "));
+});
+
+
+
+
+
+

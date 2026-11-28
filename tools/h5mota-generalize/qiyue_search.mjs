@@ -1,0 +1,69 @@
+// 七月火山动作级搜索的 CLI。产出“合法静态候选”（动作链 + 按键序列），并明确标注这只是模型自算。
+// 候选必须再经原版执行器回放（probe_counter.mjs --keys）才算路线，见 docs/research/ds-mota-search-sop.md。
+//
+// Usage:
+//   node qiyue_search.mjs --runtime target/claims/qiyue-counter-20261128-a/runtime_qiyuehuoshan.json \
+//     --project target/ds-work/towers/qiyuehuoshan --out target/claims/qiyue-search-20261128-a/candidate.json \
+//     --pops 20000 --beam 1500
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { loadQiyue } from "./lib/qiyue.mjs";
+import { reconstructQiyue, searchQiyue } from "./lib/qiyue-search.mjs";
+
+const argv = process.argv.slice(2);
+const opt = (n, d) => { const i = argv.indexOf("--" + n); return i >= 0 ? argv[i + 1] : d; };
+const runtime = resolve(opt("runtime", join("target", "claims", "qiyue-counter-20261128-a", "runtime_qiyuehuoshan.json")));
+const project = resolve(opt("project", join("target", "ds-work", "towers", "qiyuehuoshan")));
+const outPath = resolve(opt("out", join("target", "claims", "qiyue-search-20261128-a", "candidate.json")));
+const pops = Number(opt("pops", 20000));
+const beam = argv.includes("--beam") ? Number(opt("beam", 1500)) : Infinity;
+
+const load = loadQiyue({ runtimePath: runtime, projectDir: project });
+const t0 = Date.now();
+const res = searchQiyue(load, { maxPops: pops, beam });
+const ms = Date.now() - t0;
+const chosen = res.best || res.bestPartial;
+const chain = chosen ? reconstructQiyue(chosen) : [];
+// 把动作链展开成按键序列：先走 path，再按一次朝向键完成交互（打怪/开门/买摊位/走到道具上）
+const cap = (d) => d.charAt(0).toUpperCase() + d.slice(1);
+const plan = [];
+for (const [i, step] of chain.entries()) {
+  const keys = [];
+  // pathTo 里的“转身”不需要单独出键：后面那一步的方向键/跳跃键本来就会先转向。
+  for (const p of step.path || []) { if (p.turn) continue; keys.push(p.jump ? "jump" + cap(p.dir) : p.dir); }
+  if (step.kind !== "item" || keys.length === 0) keys.push(step.dirName || null);
+  plan.push({ index: i, kind: step.kind, id: step.id, at: step.at, keys: keys.filter(Boolean),
+    expect: { x: step.after.x, y: step.after.y, hp: step.after.hp, atk: step.after.atk, def: step.after.def,
+      money: step.after.money, cishu: step.after.cishu, huoshan: step.after.huoshan } });
+}
+const keys = plan.flatMap((s) => s.keys);
+const summary = {
+  schema: 1,
+  tower: load.tower, version: load.version, hard: load.hard,
+  model: "qiyue-search v1 (cishu/huoshan + zone per step + stalls + script doors + jumpShoes)",
+  scoring: { kind: "model-self-scored", note: "候选分只是模型自算分，不是原版结算分，也不是榜单分" },
+  options: { pops, beam: beam === Infinity ? null : beam },
+  stats: { pops: res.pops, states: res.states, heap: res.heapSize, ms, counters: res.counters },
+  log: res.log,
+  unsupported: res.unsupported,
+  completeness: res.best ? "boss-killed" : (res.bestPartial ? "partial" : "none"),
+  best: chosen ? {
+    hp: chosen.hp, atk: chosen.atk, def: chosen.def, money: chosen.money,
+    cishu: chosen.cishu, huoshan: chosen.huoshan, depth: chosen.depth,
+  } : null,
+  plan,
+  chain: chain.map((c) => ({ kind: c.kind, id: c.id, at: c.at, hp: c.after.hp, atk: c.after.atk,
+    def: c.after.def, money: c.after.money, cishu: c.after.cishu, huoshan: c.after.huoshan,
+    damage: c.damage, price: c.price, reward: c.reward, pathLen: (c.path || []).length })),
+  keys,
+};
+mkdirSync(dirname(outPath), { recursive: true });
+writeFileSync(outPath, JSON.stringify(summary, null, 1) + "\n", "utf8");
+console.log(JSON.stringify({ out: outPath, ms, pops: res.pops, states: res.states,
+  best: summary.best, chainLen: chain.length,
+  unsupported: res.unsupported.slice(0, 8), logTail: res.log.slice(-3) }, null, 1));
+
+
+
+
+

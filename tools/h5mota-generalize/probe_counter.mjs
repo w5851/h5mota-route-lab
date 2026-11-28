@@ -104,9 +104,19 @@ async function useToolboxItem(itemId) {
 const steps = [];
 for (const [i, key] of keys.entries()) {
   const before = await readState();
+  const faceMatch = /^face(Up|Down|Left|Right)$/.exec(key);
+  const jumpMatch = /^jump(Up|Down|Left|Right)$/.exec(key);
   if (DIRNAME[key]) {
     await page.keyboard.press(DIRNAME[key]);
     await page.waitForTimeout(160);
+  } else if (faceMatch) {
+    // 转身：按一下方向键；如果模型错判了可走性，这里会真的走一格，录像会抓出来
+    await page.keyboard.press(DIRNAME[faceMatch[1].toLowerCase()]);
+    await page.waitForTimeout(160);
+  } else if (jumpMatch) {
+    await page.keyboard.press(DIRNAME[jumpMatch[1].toLowerCase()]);
+    await page.waitForTimeout(160);
+    await useToolboxItem("jumpShoes");
   } else if (key === "useJump") {
     await useToolboxItem("jumpShoes");
   } else if (key === "usePickaxe") {
@@ -135,4 +145,5 @@ console.log(JSON.stringify({ out, tower: rep.tower, version: rep.version, hard: 
     tools: s.after.tools, zoneCells: Object.keys(s.after.zone).length })) }, null, 1));
 await browser.close();
 server.close();
+
 

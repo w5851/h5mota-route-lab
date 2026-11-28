@@ -45,6 +45,10 @@ export function loadQiyue({ runtimePath, projectDir }) {
   const data = readEval(join(projectDir, "data.js"));
   const W = dump.W, H = dump.H;
   const at = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? null : dump.cells[y * W + x]);
+  const floorsSrc = readFileSync(join(projectDir, "floors.min.js"), "utf8");
+  const floorsBox = { main: { floors: {} } };
+  new Function("main", floorsSrc + "\n;return main;")(floorsBox.main);
+  const floor = Object.values(floorsBox.main.floors)[0];
   return {
     tower: dump.name || dump.tower, version: dump.version, hard: dump.hard, floorId: dump.floorId,
     W, H, at, cells: dump.cells,
@@ -52,6 +56,8 @@ export function loadQiyue({ runtimePath, projectDir }) {
     enemys,
     itemEffect: itemsJs.itemEffect || {},
     afterBattle: dump.afterBattle || {},
+    stalls: parseStalls(floor),
+    scriptOpens: parseScriptOpens(floor),
     initial: {
       hp: dump.hero.hp, atk: dump.hero.atk, def: dump.hero.def, mdef: dump.hero.mdef || 0,
       money: data.firstData.hero.money ?? 0,
@@ -61,6 +67,37 @@ export function loadQiyue({ runtimePath, projectDir }) {
       cishu: 0, huoshan: 0,
     },
   };
+}
+
+// 本塔的摊位都是 floors.events 里的 action 脚本，形如：
+//   "第一次吃掉我需要3金币！"+ 花钱 → item:redJewel+1 → setValue flag:R12=1
+//   "第二次吃掉我需要6金币！"+ 花钱 → item:redJewel+1 → hide
+// 解析成 { loc, reward, price1, price2|null }，不带 flag 守卫的是单次摊位（买完 hide）。
+export function parseStalls(floor) {
+  const stalls = {};
+  for (const [loc, raw] of Object.entries(floor.events || {})) {
+    const ev = Array.isArray(raw) ? raw[0] : raw;
+    if (!ev || ev.trigger !== "action") continue;
+    const flat = JSON.stringify(ev.data || []);
+    const reward = [...flat.matchAll(/"name":"item:([A-Za-z0-9_]+)"/g)].map((m) => m[1])[0];
+    if (!reward) continue;
+    const prices = [...flat.matchAll(/(\d+)金币/g)].map((m) => Number(m[1]));
+    const paid = [...flat.matchAll(/"name":"status:money","value":"status:money-(\d+)"/g)].map((m) => Number(m[1]));
+    const twoStage = /"condition":"flag:R\d+==0"/.test(flat) && paid.length >= 2;
+    stalls[loc] = { loc, reward, price1: paid[0] ?? prices[0] ?? 0,
+      price2: twoStage ? paid[1] : null, closesAfterFirst: !twoStage };
+  }
+  return stalls;
+}
+
+// afterBattle 里的 openDoor 脚本：杀死某格怪以后打开另一个 specialDoor。
+export function parseScriptOpens(floor) {
+  const opens = {};
+  for (const [loc, actions] of Object.entries(floor.afterBattle || {})) {
+    const list = (Array.isArray(actions) ? actions : [actions]).filter((a) => a && a.type === "openDoor" && a.loc);
+    if (list.length) opens[loc] = list.map((a) => a.loc[0] + "," + a.loc[1]);
+  }
+  return opens;
 }
 
 // plugins.js shengji(): 每次战斗 / 开门 / 取物计一次；满 5 次归零并把 huoshan 加一。
@@ -150,7 +187,7 @@ export function simulateKeys(load, keys, options = {}) {
   const steps = [];
   const unsupported = [];
   let zone = zoneDamageMap(world, state.huoshan);
-  for (const [i, key] of keys.entries()) {
+  for (const [i, key] of expandTokens(keys).entries()) {
     const before = snapshot(state);
     // 非方向 token：跳跃靴（实测 qiyue-jump-20261128-a）一次跳两格到当前朝向前方，落点必须没有图块；
     // 消耗一双，不计数、不结算领域伤害。
@@ -209,7 +246,12 @@ export function simulateKeys(load, keys, options = {}) {
     } else if (target.cls && /^enem/.test(target.cls)) {
       const enemy = load.enemys[target.enemyId];
       const dmg = battleDamage(enemy, { ...state, items: state.tools }, load.values);
-      if (!dmg || dmg.damage >= state.hp) { unsupported.push({ index: i, key, reason: `cannot win ${target.id}` }); break; }
+      if (!dmg || dmg.damage >= state.hp) {
+        // 引擎里打不过只是弹提示、状态不变；按“撞墙”处理，不要中断整段回放
+        steps.push({ index: i, key, event: "cannot-win", moved: false, blockedBy: target.id,
+          before, after: snapshot(state), zone: zoneToObject(zone) });
+        continue;
+      }
       state.hp -= dmg.damage;
       state.money += Number(enemy.money) || 0;     // 战斗奖金，实测 greenSlime 给 2 金
       shengji(state);
@@ -227,16 +269,42 @@ export function simulateKeys(load, keys, options = {}) {
       state.keys[k] -= 1;
       shengji(state);
       target.id = "";
-    } else if (target.trigger === "action" && /jumpShoes/.test(target.id)) {
-      // 实测（qiyue-counter-20261128-a）：跳跃靴摊位花 1 金、+1 双，并且也计一次 cishu。
-      if (state.money < 1) {
-        steps.push({ index: i, key, event: "shop-no-money", moved: false, before, after: snapshot(state), zone: zoneToObject(zone) });
+    } else if (load.stalls && load.stalls[target.x + "," + target.y]) {
+      // 摊位（floors.events 的 action 脚本）：两步摊位先 3 金再 6 金，买满 hide；跳跃靴 1 金；剑盾 20 金。
+      const loc = target.x + "," + target.y;
+      const stall = load.stalls[loc];
+      state.stages = state.stages || {};
+      const stage = state.stages[loc] || 0;
+      const price = stage === 0 ? stall.price1 : stall.price2;
+      if (price == null) {
+        steps.push({ index: i, key: key, event: "stall-closed", moved: false, before, after: snapshot(state), zone: zoneToObject(zone) });
         continue;
       }
-      state.money -= 1;
-      state.tools.jumpShoes = (state.tools.jumpShoes || 0) + 1;
-      target.id = "";
+      if (state.money < price) {
+        steps.push({ index: i, key: key, event: "shop-no-money", needed: price, moved: false,
+          before, after: snapshot(state), zone: zoneToObject(zone) });
+        continue;
+      }
+      state.money -= price;
+      const closes = stage === 1 || stall.closesAfterFirst;
+      if (stall.reward === "jumpShoes") state.tools.jumpShoes = (state.tools.jumpShoes || 0) + 1;
+      else {
+        const eff = itemValue(load, stall.reward);
+        if (!eff) { unsupported.push({ index: i, key: key, reason: `stall reward ${stall.reward} has no static effect` }); break; }
+        if (eff.kind === "hp") state.hp += eff.amount;
+        else if (eff.kind === "atk") state.atk += eff.amount;
+        else if (eff.kind === "def") state.def += eff.amount;
+        else if (eff.kind === "mdef") state.mdef += eff.amount;
+        else if (eff.kind === "money") state.money += eff.amount;
+      }
+      state.stages[loc] = stage + 1;
       shengji(state);
+      // 实测：购买这一下勇士原地不动；摊位 hide 后该格变空地，再按一次才走进去。
+      if (closes) target.id = "";
+      steps.push({ index: i, key: key, event: "stall", price, stage, close: closes, moved: false,
+        before, after: snapshot(state), zone: zoneToObject(zone) });
+      zone = zoneDamageMap(world, state.huoshan);
+      continue;
     } else if (target.trigger === "action" || target.cls === "npcs") {
       // man / blueJewel / coin 之类的脚本摊位：可能改状态，未建模之前只能报缺口。
       unsupported.push({ index: i, key, reason: `script event ${target.id || target.cls}` });
@@ -271,3 +339,20 @@ function snapshot(s) {
   return { x: s.loc.x, y: s.loc.y, hp: s.hp, atk: s.atk, def: s.def, mdef: s.mdef, money: s.money,
     keys: { ...s.keys }, tools: { ...s.tools }, cishu: s.cishu, huoshan: s.huoshan };
 }
+
+
+
+// 探针的复合 token 展开成引擎里真实的两下：jumpX = 方向键（转向或走一格）+ 用跳跃靴；
+// faceX = 只按一下方向键（期望只是转身）。
+export function expandTokens(keys) {
+  const out = [];
+  for (const k of keys) {
+    const jump = /^jump(Up|Down|Left|Right)$/.exec(k);
+    if (jump) { out.push(jump[1].toLowerCase(), "useJump"); continue; }
+    const face = /^face(Up|Down|Left|Right)$/.exec(k);
+    if (face) { out.push(face[1].toLowerCase()); continue; }
+    out.push(k);
+  }
+  return out;
+}
+
