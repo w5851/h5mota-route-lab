@@ -121,6 +121,10 @@ for (const [i, key] of keys.entries()) {
     await useToolboxItem("jumpShoes");
   } else if (key === "usePickaxe") {
     await useToolboxItem("pickaxe");
+  } else if (/^choose[1-9]$/.test(key)) {
+    // 商人/选项对话框：数字键选第 N 项（原版 choices 支持 1..9）
+    await page.keyboard.press(key.slice(6));
+    await page.waitForTimeout(200);
   } else {
     throw new Error(`bad token ${key}`);
   }
@@ -145,5 +149,6 @@ console.log(JSON.stringify({ out, tower: rep.tower, version: rep.version, hard: 
     tools: s.after.tools, zoneCells: Object.keys(s.after.zone).length })) }, null, 1));
 await browser.close();
 server.close();
+
 
 

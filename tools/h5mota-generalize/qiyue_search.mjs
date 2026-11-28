@@ -51,6 +51,8 @@ for (const [i, step] of chain.entries()) {
   // pathTo 里的“转身”不需要单独出键：后面那一步的方向键/跳跃键本来就会先转向。
   for (const p of step.path || []) { if (p.turn) continue; keys.push(p.jump ? "jump" + cap(p.dir) : p.dir); }
   if (step.kind !== "item" || keys.length === 0) keys.push(step.dirName || null);
+  // 商人：先按方向键触发出选项，再按数字键选第 N 项（原版 choices 支持 1..9）
+  if (step.kind === "merchant" && step.option != null) keys.push("choose" + (step.option + 1));
   plan.push({ index: i, kind: step.kind, id: step.id, at: step.at, keys: keys.filter(Boolean),
     expect: { x: step.after.x, y: step.after.y, hp: step.after.hp, atk: step.after.atk, def: step.after.def,
       money: step.after.money, cishu: step.after.cishu, huoshan: step.after.huoshan } });
@@ -82,6 +84,7 @@ writeFileSync(outPath, JSON.stringify(summary, null, 1) + "\n", "utf8");
 console.log(JSON.stringify({ out: outPath, ms, pops: res.pops, states: res.states,
   best: summary.best, chainLen: chain.length,
   unsupported: res.unsupported.slice(0, 8), logTail: res.log.slice(-3) }, null, 1));
+
 
 
 

@@ -80,3 +80,13 @@ node tools/h5mota-generalize/qiyue_search.mjs --pops 150000 --beam 20000 --beam-
 # 验收器：截断录像必须失败
 node tools/h5mota-generalize/qiyue_verify.mjs --candidate target/claims/qiyue-search-20261128-j/candidate-a.json --probe target/claims/qiyue-review-20261128/probe-truncated.json --out target/claims/qiyue-review-20261128/verify-truncated-hardened.json
 ```
+
+## 6. 商人在原版执行器上对账通过
+
+计划里新增 `chooseN` 记号（先按方向键触发出选项，再按数字键选第 N 项），探针 `probe_counter.mjs`
+也支持了它。用 `a3.json` 的前 6 个动作（含第一次购物）回放 12 键：
+
+`up, right, jumpUp, left, right, down, down, down, left, down, left, choose1`
+
+原版终局 = **HP 1401 / 攻 10 / 防 11 / 金 1 / cishu 1 / huoshan 1**，与模型逐字段一致
+（`complete: true`，四项验收全过）。这条对账直接钉死了两件事：商人可以原地买、买钥匙会 +1 计数。

@@ -739,6 +739,7 @@ export function reconstructQiyue(state) {
     if (cur.via) chain.push({ kind: cur.via.kind, id: cur.via.id, at: [cur.via.x, cur.via.y],
       cost: cur.via.cost, damage: cur.via.damage ?? 0, boss: !!cur.via.boss,
       price: cur.via.price, reward: cur.via.reward, stage: cur.via.stage,
+      option: cur.via.option, gain: cur.via.gain, label: cur.via.label, jumps: cur.via.jumps ?? 0,
       dirName: ALL_DIRS[cur.via.dir ?? 0], path: cur.via.path,
       after: { x: cur.x, y: cur.y, hp: cur.hp, atk: cur.atk, def: cur.def, money: cur.money,
         cishu: cur.cishu, huoshan: cur.huoshan } });
@@ -746,6 +747,7 @@ export function reconstructQiyue(state) {
   }
   return chain.reverse();
 }
+
 
 
 
