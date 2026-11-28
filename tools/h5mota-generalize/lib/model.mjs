@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadTower, damageOf, arrowDirOf } from "./tower.mjs";
+import { isOneShotId, makeOneShotIndex } from "./oneshot.mjs";
 
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
@@ -43,6 +44,10 @@ export function dmgLookup(table, id, atk, def, fallbackEnemy) {
   return damageOf(fallbackEnemy, atk, def);
 }
 
+// 一次性单向格（light → darkLight）的判别与状态机都在 lib/oneshot.mjs；这里只是转出，
+// 让老的调用方继续能从 model.mjs 拿到同名函数。
+export { isOneShotId };
+
 export function buildModel(name, opts = {}) {
   const t = loadTower(name);
 
@@ -63,10 +68,15 @@ export function buildModel(name, opts = {}) {
           // 箭头格在引擎里 noPass=false、canPass=true，但只能顺着箭头方向进出；必须先判箭头，
           // 否则会被当成双向空地并进连通块（神灯塔2 的「下一步走不到」就是这么来的）。
           const arrowDir = arrowDirOf(c);
+          // 一次性单向格（神灯塔2 的 light → darkLight）：踩上去就把自己变成实心墙，能离开但回不去。
+          // 只按“当前这张图里的 noPass”判会两头都错：dump 在踩之前是 light(可走)、踩之后是 darkLight(实心)，
+          // 所以两种形态都要认成 oneshot，交给上层按“只能过一次”处理。
+          const oneShot = isOneShotId(c.id) || isOneShotId(c.cls);
           if (c.cls === "items") type = "item";
           else if (c.cls === "enemys" || c.cls === "enemy48") type = "enemy";
           else if (c.keys && c.keys.length) type = "door";
           else if (arrowDir) type = "arrow";
+          else if (oneShot) type = "oneshot";
           else if (c.canBreak) type = "wall";       // 可破墙（镐能砸开）——引擎里 noPass 但 canBreak
           else if (!c.noPass) type = "floor";
           const k = (c.keys && c.keys[0]) || "";
@@ -295,8 +305,15 @@ export function buildModel(name, opts = {}) {
     }
   }
 
+  // 一次性单向格（light→darkLight）：不进连通块、也不进 blocker 列表——
+  // 它只能过一次，用过就变墙，静态连通性不能依赖它。这里单独登记，供搜索/报告明确“这条边没建模”。
+  const oneShotIndex = makeOneShotIndex(cells);
+  const oneShotCells = [...oneShotIndex.keys()];
+
   return {
     name, W, H, N, cells, values, hero, table, nComp, comp, compCells, compItems, compBlockers, blockers, blockerAt, startComp,
+    oneshot: { index: oneShotIndex, cells: oneShotCells },
+    gaps: oneShotCells.length ? [{ kind: "oneshot", cells: oneShotCells }] : [],
     isBlocker, isFree, initial,
     keyHp, gem, itemFx, flyTo,
     boss: opts.bossCell != null ? opts.bossCell : null,
@@ -334,3 +351,6 @@ export function buildModel(name, opts = {}) {
     tower: t,
   };
 }
+
+
+
