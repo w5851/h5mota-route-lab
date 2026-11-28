@@ -19,10 +19,12 @@ const pops = Number(opt("pops", 20000));
 const beam = argv.includes("--beam") ? Number(opt("beam", 1500)) : Infinity;
 // 血量地板：低于它就不扩张（可选；默认 0 = 不设）。七月火山实测用 400 能避免“攒钱饿死”的状态霸占 beam。
 const hpFloor = Number(opt("hp-floor", 0));
+// 分桶 beam：每个 (攻,防) 档保留多少个状态（默认不限）
+const beamPerStat = argv.includes("--beam-per-stat") ? Number(opt("beam-per-stat", 60)) : Infinity;
 
 const load = loadQiyue({ runtimePath: runtime, projectDir: project });
 const t0 = Date.now();
-const res = searchQiyue(load, { maxPops: pops, beam, hpFloor });
+const res = searchQiyue(load, { maxPops: pops, beam, hpFloor, beamPerStat });
 const ms = Date.now() - t0;
 const chosen = res.best || res.bestPartial;
 const chain = chosen ? reconstructQiyue(chosen) : [];
@@ -64,6 +66,7 @@ writeFileSync(outPath, JSON.stringify(summary, null, 1) + "\n", "utf8");
 console.log(JSON.stringify({ out: outPath, ms, pops: res.pops, states: res.states,
   best: summary.best, chainLen: chain.length,
   unsupported: res.unsupported.slice(0, 8), logTail: res.log.slice(-3) }, null, 1));
+
 
 
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { expandQiyue, makeSearchWorld, moveCosts, reconstructQiyue, searchQiyue } from "../lib/qiyue-search.mjs";
+import { expandQiyue, initialState, makeSearchWorld, moveCosts, reconstructQiyue, searchQiyue } from "../lib/qiyue-search.mjs";
 
 const ENEMYS = {
   greenSlime: { hp: 10, atk: 5, def: 0, money: 2, special: 0 },
@@ -146,6 +146,25 @@ test("fixture: a two-stage stall charges 3 then 6 and closes", () => {
   assert.equal(res.best.money, 1, "10 - 3 - 6 = 1");
 });
 
+// 君王怪死后 afterBattle 的 openDoor 脚本，每扇 specialDoor 都是一次独立计数（实测第 100 键连跳 2 次）
+test("fixture: a king battle counts the battle and its scripted door", () => {
+  const load = build(5, 1, [
+    [1, 0, { id: "greenKing", cls: "enemys", noPass: true, trigger: "battle", enemyId: "greenSlime" }],
+    [3, 0, { id: "specialDoor", cls: "animates", noPass: true, trigger: "openDoor" }],
+  ], { scriptOpens: { "1,0": ["3,0"] } });
+  const world = makeSearchWorld(load);
+  const start = initialState(load);
+  const battle = expandQiyue(world, start).find((a) => a.kind === "enemy" && a.cell === 1);
+  assert.ok(battle, "the king is attackable");
+  // 手算：战斗 1 次 + 脚本开门 1 次 = 2 次计数
+  const res = searchQiyue(load, { boss: { x: 3, y: 0, id: "greenSlime" }, maxPops: 500 });
+  const chain = reconstructQiyue(res.bestPartial);
+  const battleStep = chain.find((c) => c.kind === "enemy" && c.at[0] === 1 && c.at[1] === 0);
+  assert.ok(battleStep, "the chain contains the king battle");
+  assert.equal(battleStep.after.cishu, 2, "battle + scripted door = two counting events");
+  assert.equal(battleStep.after.huoshan, 0);
+});
+
 test("fixture: killing a king opens its specialDoor", () => {
   const load = build(4, 1, [
     [1, 0, { id: "blackKing", cls: "enemys", noPass: true, trigger: "battle", enemyId: "blackKing" }],
@@ -161,6 +180,10 @@ test("fixture: killing a king opens its specialDoor", () => {
   const order = reconstructQiyue(res.best).map((c) => `${c.kind}:${c.id}`);
   assert.deepEqual(order, ["enemy:blackKing", "enemy:BOSS"], "king first, then the boss: " + order.join(" > "));
 });
+
+
+
+
 
 
 

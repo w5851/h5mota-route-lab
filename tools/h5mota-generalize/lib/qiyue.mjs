@@ -277,6 +277,15 @@ export function simulateKeys(load, keys, options = {}) {
       state.hp -= dmg.damage;
       state.money += Number(enemy.money) || 0;     // 战斗奖金，实测 greenSlime 给 2 金
       shengji(state);
+      // 实测（qiyue-exec-20261128-g 第 100 键）：杀掉君王怪会触发 afterBattle 的 openDoor 脚本，
+      // 那扇 specialDoor 的开门同样是一次计数事件——一次战斗能连跳 2 次 cishu。
+      const gates = (load.scriptOpens || {})[target.x + "," + target.y] || [];
+      for (let gi = 0; gi < gates.length; gi++) {
+        const [gx, gy] = gates[gi].split(",").map(Number);
+        const gate = at(gx, gy);
+        if (gate && gate.id) { gate.id = ""; shengji(state); }
+      }
+      if (gates.length) zone = zoneDamageMap(world, state.huoshan);
       target.id = "";                              // 怪死后该格空出来，勇士不移动
       zone = zoneDamageMap(world, state.huoshan);  // 领域源少了一个
       steps.push({ index: i, key, event: "battle", enemy: target.enemyId, damage: dmg.damage,
@@ -377,6 +386,7 @@ export function expandTokens(keys) {
   }
   return out;
 }
+
 
 
 

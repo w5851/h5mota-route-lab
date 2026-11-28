@@ -336,6 +336,9 @@ export function searchQiyue(load, options = {}) {
   const heap = [];
   const unsupported = new Map();
   const start = initialState(load);
+  // “最好的状态”按“曾经进过堆的”算，不能只看 popped：
+  // beam 截断会让好状态留在堆里没被弹出，否则同一配置换个预算就会报出更差的结果。
+  let bestSeen = start;
   heap.push(start);
   // 本塔的 boss（E300）要 atk>=27 才破防、def>=27 才把伤害压到 1/回合，
   // 所以“终局 HP”在前期恒为 -1e9、没有梯度；用攻防进度 + 血线 + 金币当启发式。详见
@@ -362,9 +365,37 @@ export function searchQiyue(load, options = {}) {
   let pops = 0;
   const log = [];
   const counters = { stallOffered: 0, stallPushed: 0, enemyOffered: 0, itemOffered: 0, doorOffered: 0 };
-  while (heap.length && pops < maxPops) {
+  // 分桶 beam：按 (攻,防) 分桶，每桶保留 beamPerStat 个最好的状态。
+  // 单一 beam 会被同一档属性的大量“血厚/钱多”变体占满，攻防就永远推进不了
+  // （2026-11-28 第三轮四次实验都是这么撞墙的）。
+  const beamPerStat = options.beamPerStat ?? Infinity;
+  const floorHp = options.hpFloor ?? 0;
+  // 血量地板必须是“结果侧”的不变量：战斗伤害不在 a.cost 里，
+  // 只在入口按 a.cost 判地板会漏掉“打完剩 11 血”的状态。
+  const pushIf = (nx) => {
+    if (nx.hp < floorHp) return;
+    if (!bestSeen || prio(nx) < prio(bestSeen)) bestSeen = nx;
+    heap.push(nx);
+  };
+  const trimBeam = () => {
+    if (beam === Infinity && beamPerStat === Infinity) return;
     heap.sort((a, b) => prio(a) - prio(b));
-    if (beam !== Infinity && heap.length > beam) heap.length = beam;
+    if (beamPerStat === Infinity) { if (heap.length > beam) heap.length = beam; return; }
+    const perBucket = new Map();
+    const kept = [];
+    for (const s of heap) {
+      if (kept.length >= beam) break;
+      const bucket = s.atk + ":" + s.def;
+      const n = perBucket.get(bucket) || 0;
+      if (n >= beamPerStat) continue;
+      perBucket.set(bucket, n + 1);
+      kept.push(s);
+    }
+    heap.length = 0;
+    heap.push(...kept);
+  };
+  while (heap.length && pops < maxPops) {
+    trimBeam();
     const cur = heap.shift();
     pops++;
     if (!bestPartial || prio(cur) < prio(bestPartial)) bestPartial = cur;
@@ -403,14 +434,14 @@ export function searchQiyue(load, options = {}) {
         if (c2.key && avail[c2.key] > 0) { avail[c2.key] -= 1; openedNow.push(c2); }
       }
       crossedOk = true;
-      const applyCrossed = (nx) => {
+      const applyCrossed = (nx, extraCounts = 0) => {
         for (const c2 of openedNow) {
           nx.opened = setBit(nx.opened, c2.bit);
           if (c2.key === "yellowKey") nx.ky -= 1;
           else if (c2.key === "blueKey") nx.kb -= 1;
           else if (c2.key === "redKey") nx.kr -= 1;
         }
-        Object.assign(nx, withCountN(nx, 1 + openedNow.length));
+        Object.assign(nx, withCountN(nx, 1 + openedNow.length + extraCounts));
         return nx;
       };
       if (a.kind === "item") {
@@ -420,7 +451,7 @@ export function searchQiyue(load, options = {}) {
           taken: setBit(cur.taken, a.bit), depth: cur.depth + 1, parent: cur, via: { ...a } };
         applyEffect(nx, eff);
         applyCrossed(nx);
-        heap.push(nx);
+        pushIf(nx);
       } else if (a.kind === "stall") {
         const reward = itemEffectOf(load, a.reward) || (/jumpShoes/.test(a.reward) ? { kind: "tool", key: "jumpShoes", amount: 1 } : null);
         if (!reward) { unsupported.set(a.reward, "stall reward has no static effect"); continue; }
@@ -436,7 +467,7 @@ export function searchQiyue(load, options = {}) {
         else applyEffect(nx, reward);
         applyCrossed(nx);
         counters.stallPushed++;
-        heap.push(nx);
+        pushIf(nx);
       } else if (a.kind === "door") {
         const have = a.key === "yellowKey" ? cur.ky : a.key === "blueKey" ? cur.kb : a.key === "redKey" ? cur.kr : 0;
         if (have <= 0) continue;
@@ -445,7 +476,7 @@ export function searchQiyue(load, options = {}) {
           depth: cur.depth + 1, parent: cur, via: { ...a } };
         if (a.key === "yellowKey") nx.ky -= 1; else if (a.key === "blueKey") nx.kb -= 1; else if (a.key === "redKey") nx.kr -= 1;
         applyCrossed(nx);
-        heap.push(nx);
+        pushIf(nx);
       } else if (a.kind === "enemy") {
         const enemy = load.enemys[a.id];
         const dmg = battleDamage(enemy, { hp: cur.hp - a.cost, atk: cur.atk, def: cur.def, mdef: cur.mdef, items: {} }, load.values);
@@ -456,15 +487,16 @@ export function searchQiyue(load, options = {}) {
           killed: setBit(cur.killed, a.bit), depth: cur.depth + 1, parent: cur,
           via: { ...a, damage: dmg.damage, boss: a.cell === bossIdx } };
         // 击杀脚本：afterBattle 里的 openDoor（4 个君王怪打开 4 扇 specialDoor）
+        // 君王怪死后 afterBattle 的 openDoor 脚本：每扇 specialDoor 也是独立的计数事件（实测第 100 键）
         const gates = world.opensByEnemy.get(a.cell);
         if (gates) for (const g of gates) nx.gates = setBit(nx.gates, g);
-        applyCrossed(nx);
+        applyCrossed(nx, gates ? gates.length : 0);
         if (a.cell === bossIdx) { if (!best || nx.hp > best.hp) { best = nx; log.push({ boss: nx.hp }); } }
-        else heap.push(nx);
+        else pushIf(nx);
       }
     }
   }
-  return { best, bestPartial, pops, heapSize: heap.length, states: store.size, log, counters,
+  return { best, bestPartial: bestSeen, pops, heapSize: heap.length, states: store.size, log, counters,
     unsupported: [...unsupported.entries()].map(([id, reason]) => ({ id, reason })) };
 }
 
@@ -482,6 +514,10 @@ export function reconstructQiyue(state) {
   }
   return chain.reverse();
 }
+
+
+
+
 
 
 
