@@ -325,6 +325,127 @@ export function bossFinalHp(state, bossEnemy, load) {
   return dmg ? state.hp - dmg.damage : -1e9;
 }
 
+// 把“一个动作作用到一个状态上”的语义从搜索主循环里抽出来，供搜索和贪心扫尾共用。
+// 每个分支都对应一条实测事实（摊位不移动、跳跃跨门开锁、君王双计数……见 docs/dev/active/）。
+// 返回 { state, boss } 表示成功；返回 { reject } 表示这一步当前不合法。
+export function applyQiyueAction(world, load, cur, a, opts = {}) {
+  const bossIdx = opts.bossIdx;
+  const floorHp = opts.hpFloor ?? 0;
+  if (a.cost >= cur.hp) return { reject: "cost exceeds hp" };
+  if (cur.hp - a.cost < floorHp) return { reject: "below hp floor" };
+  const jumpsNeeded = a.jumps || 0;
+  if (jumpsNeeded > cur.shoes) return { reject: "not enough jumpShoes" };
+
+  // 跳跃跨过的钥匙门：手握钥匙才会被顺手开掉（没钥匙照跳，门留着）
+  const crossed = [];
+  for (const mid of a.jumpMids || []) {
+    const bitIdx = world.doorIds.get(mid);
+    if (bitIdx == null || bit(cur.opened, bitIdx)) continue;
+    crossed.push({ bit: bitIdx, key: keyOfDoor(load.cells[mid].id) });
+  }
+  const avail = { yellowKey: cur.ky || 0, blueKey: cur.kb || 0, redKey: cur.kr || 0 };
+  const openedNow = [];
+  for (const c2 of crossed) {
+    if (c2.key && avail[c2.key] > 0) { avail[c2.key] -= 1; openedNow.push(c2); }
+  }
+  const applyCrossed = (nx, extraCounts = 0) => {
+    for (const c2 of openedNow) {
+      nx.opened = setBit(nx.opened, c2.bit);
+      if (c2.key === "yellowKey") nx.ky -= 1;
+      else if (c2.key === "blueKey") nx.kb -= 1;
+      else if (c2.key === "redKey") nx.kr -= 1;
+    }
+    Object.assign(nx, withCountN(nx, 1 + openedNow.length + extraCounts));
+    return nx;
+  };
+
+  if (a.kind === "item") {
+    const eff = itemEffectOf(load, a.id);
+    if (!eff) return { reject: "no static item effect" };
+    const nx = { ...cur, hp: cur.hp - a.cost, shoes: cur.shoes - jumpsNeeded, x: a.x, y: a.y, dir: a.dir,
+      taken: setBit(cur.taken, a.bit), depth: cur.depth + 1, parent: cur, via: { ...a } };
+    applyEffect(nx, eff);
+    applyCrossed(nx);
+    return { state: nx };
+  }
+  if (a.kind === "stall") {
+    const reward = itemEffectOf(load, a.reward) || (/jumpShoes/.test(a.reward) ? { kind: "tool", key: "jumpShoes", amount: 1 } : null);
+    if (!reward) return { reject: "stall reward has no static effect" };
+    if (a.price == null) return { reject: "stall has no price left" };
+    if (cur.money < a.price) return { reject: "not enough money" };
+    // 实测：摊位是按键触发的，勇士原地不动；摊位的 effect 在 trigger 里
+    const nx = { ...cur, hp: cur.hp - a.cost, money: cur.money - a.price, shoes: cur.shoes - jumpsNeeded,
+      x: a.stand ? a.stand[0] : cur.x, y: a.stand ? a.stand[1] : cur.y, dir: a.dir,
+      stage: a.stage === 0 ? setBit(cur.stage, a.bit) : cur.stage,
+      closed: a.closes ? setBit(cur.closed, a.bit) : cur.closed,
+      depth: cur.depth + 1, parent: cur, via: { ...a } };
+    if (reward.kind === "tool") nx.shoes += reward.amount;
+    else applyEffect(nx, reward);
+    applyCrossed(nx);
+    return { state: nx };
+  }
+  if (a.kind === "door") {
+    const have = a.key === "yellowKey" ? cur.ky : a.key === "blueKey" ? cur.kb : a.key === "redKey" ? cur.kr : 0;
+    if ((have || 0) <= 0) return { reject: "no key" };
+    const nx = { ...cur, hp: cur.hp - a.cost, shoes: cur.shoes - jumpsNeeded, opened: setBit(cur.opened, a.bit),
+      x: a.stand ? a.stand[0] : cur.x, y: a.stand ? a.stand[1] : cur.y, dir: a.dir,
+      depth: cur.depth + 1, parent: cur, via: { ...a } };
+    if (a.key === "yellowKey") nx.ky -= 1; else if (a.key === "blueKey") nx.kb -= 1; else if (a.key === "redKey") nx.kr -= 1;
+    applyCrossed(nx);
+    return { state: nx };
+  }
+  if (a.kind === "enemy") {
+    const enemy = load.enemys[a.id];
+    const dmg = battleDamage(enemy, { hp: cur.hp - a.cost, atk: cur.atk, def: cur.def, mdef: cur.mdef, items: {} }, load.values);
+    if (!dmg || a.cost + dmg.damage >= cur.hp) return { reject: "cannot win" };
+    const nx = { ...cur, hp: cur.hp - a.cost - dmg.damage, money: cur.money + (Number(enemy.money) || 0),
+      shoes: cur.shoes - jumpsNeeded,
+      x: a.stand ? a.stand[0] : cur.x, y: a.stand ? a.stand[1] : cur.y, dir: a.dir,
+      killed: setBit(cur.killed, a.bit), depth: cur.depth + 1, parent: cur,
+      via: { ...a, damage: dmg.damage, boss: a.cell === bossIdx } };
+    // 君王怪死后 afterBattle 的 openDoor 脚本：每扇 specialDoor 也是独立计数事件
+    const gates = world.opensByEnemy.get(a.cell);
+    if (gates) for (const g of gates) nx.gates = setBit(nx.gates, g);
+    applyCrossed(nx, gates ? gates.length : 0);
+    return { state: nx, boss: a.cell === bossIdx };
+  }
+  return { reject: "unknown action kind" };
+}
+
+// 贪心扫尾：从某个状态出发，反复挑“当前最划算且合法”的一步，直到没有可做的为止。
+// 用途是补搜索够不到的深度（本塔完整计划约 120 个动作，搜索稳定只到 40 上下）。
+// 它只把 applyQiyueAction 串起来，所以产出的仍然是合法动作链，可以逐键回放。
+export function sweepQiyue(world, load, start, opts = {}) {
+  const maxActions = opts.maxActions ?? 60;
+  const bossIdx = opts.bossIdx;
+  const score = (a, r, cur) => {
+    const s = r.state;
+    const dAtk = s.atk - cur.atk, dDef = s.def - cur.def;
+    let v = 0;
+    if (a.kind === "stall") v = 100000 + (/redJewel|sword/.test(a.reward) ? 5000 : 0) + (/blueJewel|shield/.test(a.reward) ? 5000 : 0);
+    else if (a.kind === "enemy") v = 2000 + (Number(load.enemys[a.id].money) || 0) * 120;
+    else if (a.kind === "item") v = 5000;
+    else if (a.kind === "door") v = 300;
+    return v - a.cost * 0.5 - a.price * 40 + dAtk * 900 + dDef * 900;
+  };
+  let cur = start;
+  const actions = [];
+  for (let i = 0; i < maxActions; i++) {
+    let bestPick = null;
+    for (const a of expandQiyue(world, cur)) {
+      const r = applyQiyueAction(world, load, cur, a, { bossIdx, hpFloor: opts.sweepHpFloor ?? 0 });
+      if (!r.state) continue;
+      const sc = score(a, r, cur) + r.state.atk * 1e6 + r.state.def * 1e6;
+      if (!bestPick || sc > bestPick.sc) bestPick = { a, r, sc };
+    }
+    if (!bestPick) break;
+    actions.push(bestPick.a);
+    cur = bestPick.r.state;
+    if (bestPick.r.boss) break;
+  }
+  return { state: cur, actions, boss: cur.via ? !!cur.via.boss : false };
+}
+
 export function searchQiyue(load, options = {}) {
   const world = makeSearchWorld(load);
   const boss = options.boss || { x: 7, y: 7, id: "E300" };
@@ -364,7 +485,7 @@ export function searchQiyue(load, options = {}) {
   let bestPartial = null;
   let pops = 0;
   const log = [];
-  const counters = { stallOffered: 0, stallPushed: 0, enemyOffered: 0, itemOffered: 0, doorOffered: 0 };
+  const counters = { stallOffered: 0, stallPushed: 0, enemyOffered: 0, itemOffered: 0, doorOffered: 0, pushed: 0 };
   // 分桶 beam：按 (攻,防) 分桶，每桶保留 beamPerStat 个最好的状态。
   // 单一 beam 会被同一档属性的大量“血厚/钱多”变体占满，攻防就永远推进不了
   // （2026-11-28 第三轮四次实验都是这么撞墙的）。
@@ -412,88 +533,17 @@ export function searchQiyue(load, options = {}) {
       else if (a.kind === "enemy") counters.enemyOffered++;
       else if (a.kind === "item") counters.itemOffered++;
       else if (a.kind === "door") counters.doorOffered++;
-      if (a.cost >= cur.hp) continue;
-      // 血量地板：低于它就不要再扩张（饿死型状态曾经霸占 beam，最后 HP 1 却没法花掉金币）
-      if (cur.hp - a.cost < (options.hpFloor ?? 0)) continue;
-      // 跳跃靴是消耗品：一条路径里用掉几双就得有几双
-      const jumpsNeeded = a.jumps || 0;
-      if (jumpsNeeded > cur.shoes) continue;
-      // 跳跃跨过的钥匙门：要真有钥匙才跳得过去，跳过去就把门开了（消耗钥匙 + 计一次开门）
-      const crossed = [];
-      let crossedOk = true;
-      for (const mid of a.jumpMids || []) {
-        const bitIdx = world.doorIds.get(mid);
-        if (bitIdx == null || bit(cur.opened, bitIdx)) continue;
-        const door = load.cells[mid];
-        crossed.push({ bit: bitIdx, key: keyOfDoor(door.id) });
+      const r = applyQiyueAction(world, load, cur, a, { bossIdx });
+      if (!r.state) {
+        if (r.reject && r.reject !== "skip") unsupported.set(a.id || a.kind, r.reject);
+        continue;
       }
-      // 门只有握着钥匙时才会被顺手开掉；没钥匙就照跳，门留着
-      const avail = { yellowKey: cur.ky || 0, blueKey: cur.kb || 0, redKey: cur.kr || 0 };
-      const openedNow = [];
-      for (const c2 of crossed) {
-        if (c2.key && avail[c2.key] > 0) { avail[c2.key] -= 1; openedNow.push(c2); }
+      if (r.boss) {
+        if (!best || r.state.hp > best.hp) { best = r.state; log.push({ boss: r.state.hp }); }
+        continue;
       }
-      crossedOk = true;
-      const applyCrossed = (nx, extraCounts = 0) => {
-        for (const c2 of openedNow) {
-          nx.opened = setBit(nx.opened, c2.bit);
-          if (c2.key === "yellowKey") nx.ky -= 1;
-          else if (c2.key === "blueKey") nx.kb -= 1;
-          else if (c2.key === "redKey") nx.kr -= 1;
-        }
-        Object.assign(nx, withCountN(nx, 1 + openedNow.length + extraCounts));
-        return nx;
-      };
-      if (a.kind === "item") {
-        const eff = itemEffectOf(load, a.id);
-        if (!eff) { unsupported.set(a.id, "no static item effect"); continue; }
-        const nx = { ...cur, hp: cur.hp - a.cost, shoes: cur.shoes - jumpsNeeded, x: a.x, y: a.y, dir: a.dir,
-          taken: setBit(cur.taken, a.bit), depth: cur.depth + 1, parent: cur, via: { ...a } };
-        applyEffect(nx, eff);
-        applyCrossed(nx);
-        pushIf(nx);
-      } else if (a.kind === "stall") {
-        const reward = itemEffectOf(load, a.reward) || (/jumpShoes/.test(a.reward) ? { kind: "tool", key: "jumpShoes", amount: 1 } : null);
-        if (!reward) { unsupported.set(a.reward, "stall reward has no static effect"); continue; }
-        // 实测（qiyue-counter-20261128-a 第 1/2 键）：摊位是在按键时触发的，勇士原地不动；
-        // 摊位 hide 掉以后，再按一次才会走进那一格。所以这里不改位置。
-        const nx = { ...cur, hp: cur.hp - a.cost, money: cur.money - a.price,
-          shoes: cur.shoes - jumpsNeeded,
-          x: a.stand ? a.stand[0] : cur.x, y: a.stand ? a.stand[1] : cur.y, dir: a.dir,
-          stage: a.stage === 0 ? setBit(cur.stage, a.bit) : cur.stage,
-          closed: a.closes ? setBit(cur.closed, a.bit) : cur.closed,
-          depth: cur.depth + 1, parent: cur, via: { ...a } };
-        if (reward.kind === "tool") nx.shoes += reward.amount;
-        else applyEffect(nx, reward);
-        applyCrossed(nx);
-        counters.stallPushed++;
-        pushIf(nx);
-      } else if (a.kind === "door") {
-        const have = a.key === "yellowKey" ? cur.ky : a.key === "blueKey" ? cur.kb : a.key === "redKey" ? cur.kr : 0;
-        if (have <= 0) continue;
-        const nx = { ...cur, hp: cur.hp - a.cost, shoes: cur.shoes - jumpsNeeded, opened: setBit(cur.opened, a.bit),
-          x: a.stand ? a.stand[0] : cur.x, y: a.stand ? a.stand[1] : cur.y, dir: a.dir,
-          depth: cur.depth + 1, parent: cur, via: { ...a } };
-        if (a.key === "yellowKey") nx.ky -= 1; else if (a.key === "blueKey") nx.kb -= 1; else if (a.key === "redKey") nx.kr -= 1;
-        applyCrossed(nx);
-        pushIf(nx);
-      } else if (a.kind === "enemy") {
-        const enemy = load.enemys[a.id];
-        const dmg = battleDamage(enemy, { hp: cur.hp - a.cost, atk: cur.atk, def: cur.def, mdef: cur.mdef, items: {} }, load.values);
-        if (!dmg || a.cost + dmg.damage >= cur.hp) { unsupported.set(a.id, "cannot win"); continue; }
-        const nx = { ...cur, hp: cur.hp - a.cost - dmg.damage, money: cur.money + (Number(enemy.money) || 0),
-          shoes: cur.shoes - jumpsNeeded,
-          x: a.stand ? a.stand[0] : cur.x, y: a.stand ? a.stand[1] : cur.y, dir: a.dir,
-          killed: setBit(cur.killed, a.bit), depth: cur.depth + 1, parent: cur,
-          via: { ...a, damage: dmg.damage, boss: a.cell === bossIdx } };
-        // 击杀脚本：afterBattle 里的 openDoor（4 个君王怪打开 4 扇 specialDoor）
-        // 君王怪死后 afterBattle 的 openDoor 脚本：每扇 specialDoor 也是独立的计数事件（实测第 100 键）
-        const gates = world.opensByEnemy.get(a.cell);
-        if (gates) for (const g of gates) nx.gates = setBit(nx.gates, g);
-        applyCrossed(nx, gates ? gates.length : 0);
-        if (a.cell === bossIdx) { if (!best || nx.hp > best.hp) { best = nx; log.push({ boss: nx.hp }); } }
-        else pushIf(nx);
-      }
+      counters.pushed++;
+      pushIf(r.state);
     }
   }
   return { best, bestPartial: bestSeen, pops, heapSize: heap.length, states: store.size, log, counters,
@@ -514,6 +564,8 @@ export function reconstructQiyue(state) {
   }
   return chain.reverse();
 }
+
+
 
 
 

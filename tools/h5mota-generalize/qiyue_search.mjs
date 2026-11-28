@@ -8,7 +8,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { loadQiyue } from "./lib/qiyue.mjs";
-import { reconstructQiyue, searchQiyue } from "./lib/qiyue-search.mjs";
+import { makeSearchWorld, reconstructQiyue, searchQiyue, sweepQiyue } from "./lib/qiyue-search.mjs";
 
 const argv = process.argv.slice(2);
 const opt = (n, d) => { const i = argv.indexOf("--" + n); return i >= 0 ? argv[i + 1] : d; };
@@ -25,8 +25,19 @@ const beamPerStat = argv.includes("--beam-per-stat") ? Number(opt("beam-per-stat
 const load = loadQiyue({ runtimePath: runtime, projectDir: project });
 const t0 = Date.now();
 const res = searchQiyue(load, { maxPops: pops, beam, hpFloor, beamPerStat });
+const searchMs = Date.now() - t0;
+// 贪心扫尾：搜索稳定只到 40 个动作上下，完整计划要 ~120 个，所以从搜索终点继续贪心延伸。
+// 它只是把同一套 applyQiyueAction 串起来，产出的仍是合法动作链；模型分依旧只是模型自算分。
+const boss = { x: 7, y: 7, id: "E300" };
+const base = res.best || res.bestPartial;
+const sweepActions = Number(opt("sweep", 0));
+let swept = null;
+if (base && sweepActions > 0) {
+  // 扫尾只用“硬合法性”（血量地板是搜索的剪枝启发式，不是游戏规则），否则从贴地板的状态一步都走不动
+  swept = sweepQiyue(makeSearchWorld(load), load, base, { maxActions: sweepActions, sweepHpFloor: 0, bossIdx: boss.y * load.W + boss.x });
+}
 const ms = Date.now() - t0;
-const chosen = res.best || res.bestPartial;
+const chosen = swept && swept.state.atk + swept.state.def >= base.atk + base.def ? swept.state : base;
 const chain = chosen ? reconstructQiyue(chosen) : [];
 // 把动作链展开成按键序列：先走 path，再按一次朝向键完成交互（打怪/开门/买摊位/走到道具上）
 const cap = (d) => d.charAt(0).toUpperCase() + d.slice(1);
@@ -46,11 +57,11 @@ const summary = {
   tower: load.tower, version: load.version, hard: load.hard,
   model: "qiyue-search v1 (cishu/huoshan + zone per step + stalls + script doors + jumpShoes)",
   scoring: { kind: "model-self-scored", note: "候选分只是模型自算分，不是原版结算分，也不是榜单分" },
-  options: { pops, beam: beam === Infinity ? null : beam },
-  stats: { pops: res.pops, states: res.states, heap: res.heapSize, ms, counters: res.counters },
+  options: { pops, beam: beam === Infinity ? null : beam, hpFloor, beamPerStat: beamPerStat === Infinity ? null : beamPerStat, sweep: sweepActions },
+  stats: { pops: res.pops, states: res.states, heap: res.heapSize, ms, searchMs, sweepActions: swept ? swept.actions.length : 0, counters: res.counters },
   log: res.log,
   unsupported: res.unsupported,
-  completeness: res.best ? "boss-killed" : (res.bestPartial ? "partial" : "none"),
+  completeness: res.best ? "boss-killed" : (chosen && chosen.atk + chosen.def >= 2 * 10 + 1 ? "partial" : "none"),
   best: chosen ? {
     hp: chosen.hp, atk: chosen.atk, def: chosen.def, money: chosen.money,
     cishu: chosen.cishu, huoshan: chosen.huoshan, depth: chosen.depth,
@@ -66,6 +77,10 @@ writeFileSync(outPath, JSON.stringify(summary, null, 1) + "\n", "utf8");
 console.log(JSON.stringify({ out: outPath, ms, pops: res.pops, states: res.states,
   best: summary.best, chainLen: chain.length,
   unsupported: res.unsupported.slice(0, 8), logTail: res.log.slice(-3) }, null, 1));
+
+
+
+
 
 
 

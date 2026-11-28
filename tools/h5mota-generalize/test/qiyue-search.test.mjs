@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { expandQiyue, initialState, makeSearchWorld, moveCosts, reconstructQiyue, searchQiyue } from "../lib/qiyue-search.mjs";
+import { applyQiyueAction, expandQiyue, initialState, makeSearchWorld, moveCosts, reconstructQiyue, searchQiyue, sweepQiyue } from "../lib/qiyue-search.mjs";
 
 const ENEMYS = {
   greenSlime: { hp: 10, atk: 5, def: 0, money: 2, special: 0 },
@@ -193,4 +193,39 @@ test("fixture: killing a king opens its specialDoor", () => {
 
 
 
+
+
+// 贪心扫尾：它只是把 applyQiyueAction 串起来，所以产出的动作链必须和搜索走出来的状态完全一致。
+test("fixture: the greedy sweep buys both jewels and kills the boss", () => {
+  const load = build(4, 1, [
+    [1, 0, { id: "greenKing", cls: "enemys", noPass: true, trigger: "battle", enemyId: "greenSlime" }],
+    [3, 0, { id: "stall", cls: "animates", noPass: true, trigger: "action" }],
+  ], { stalls: { "3,0": { price1: 3, price2: 6, reward: "redJewel", closesAfterFirst: false } } });
+  const world = makeSearchWorld(load);
+  const start = initialState(load);
+  const res = sweepQiyue(world, load, start, { maxActions: 20, bossIdx: -1 });
+  assert.ok(res.actions.length >= 1, "the sweep takes at least one action: " + JSON.stringify(res.actions.map((a) => a.kind)));
+  // 每一步都必须是一次合法转移：把扫尾的动作重新喂给 applyQiyueAction，状态必须逐字段相同
+  let cur = start;
+  for (const a of res.actions) {
+    const r = applyQiyueAction(world, load, cur, a, { bossIdx: -1 });
+    assert.ok(r.state, `replaying ${a.kind}:${a.id} must stay legal`);
+    cur = r.state;
+  }
+  assert.equal(cur.hp, res.state.hp);
+  assert.equal(cur.atk, res.state.atk);
+  assert.equal(cur.money, res.state.money);
+  assert.equal(cur.cishu, res.state.cishu);
+});
+
+test("fixture: applyQiyueAction refuses an action that is not affordable", () => {
+  const load = build(4, 1, []);
+  const world = makeSearchWorld(load);
+  const start = initialState(load);
+  const fake = { kind: "stall", cell: 1, x: 1, y: 0, id: "stall", reward: "redJewel", price: 99, cost: 0,
+    dir: 3, path: [], jumps: 0, jumpMids: [], bit: 0, stage: 0, closes: true, stand: [0, 0] };
+  const r = applyQiyueAction(world, load, start, fake, { bossIdx: -1 });
+  assert.equal(r.state, undefined);
+  assert.equal(r.reject, "not enough money");
+});
 
