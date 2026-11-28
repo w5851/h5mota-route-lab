@@ -65,6 +65,7 @@ export function loadQiyue({ runtimePath, projectDir }) {
       money: data.firstData.hero.money ?? 0,
       keys: { ...(dump.items.keys || {}) },
       tools: { ...(dump.items.tools || {}) },
+      constants: { ...(dump.items.constants || {}) },
       loc: { x: dump.hero.loc.x, y: dump.hero.loc.y },
       cishu: 0, huoshan: 0,
     },
@@ -182,7 +183,7 @@ const itemValue = (load, id) => {
   if (scaled) return { kind: scaled[1], amount: load.values[scaled[2]] ?? 0 };
   const flat = eff.match(/core\.status\.hero\.(\w+) \+= (\d+)/);
   if (flat) return { kind: flat[1], amount: Number(flat[2]) };
-  if (id === "coin") return { kind: "money", amount: 1 };
+  if (id === "coin") return { kind: "constant", id: "coin" };
   if (/Key$/.test(id)) return { kind: "key", key: id, amount: 1 };
   return null;
 };
@@ -194,6 +195,7 @@ export function simulateKeys(load, keys, options = {}) {
   const at = (x, y) => (x < 0 || y < 0 || x >= load.W || y >= load.H ? null : cells[y * load.W + x]);
   const world = { ...load, at, cells };
   const state = { ...load.initial, keys: { ...load.initial.keys }, tools: { ...load.initial.tools },
+    constants: { ...(load.initial.constants || {}) },
     loc: { ...load.initial.loc } };
   const steps = [];
   const unsupported = [];
@@ -263,6 +265,7 @@ export function simulateKeys(load, keys, options = {}) {
         else if (eff.kind === "def") state.def += eff.amount;
         else if (eff.kind === "mdef") state.mdef += eff.amount;
         else if (eff.kind === "money") state.money += eff.amount;
+        else if (eff.kind === "constant") state.constants[eff.id] = (state.constants[eff.id] || 0) + 1;
         else if (eff.kind === "key") state.keys[eff.key] = (state.keys[eff.key] || 0) + eff.amount;
         target.id = "";                            // 捡走后该格变成空地
         shengji(state);
@@ -276,8 +279,9 @@ export function simulateKeys(load, keys, options = {}) {
           before, after: snapshot(state), zone: zoneToObject(zone) });
         continue;
       }
-      state.hp -= dmg.damage;
-      state.money += Number(enemy.money) || 0;     // 战斗奖金，实测 greenSlime 给 2 金
+       state.hp -= dmg.damage;
+       const earned = (Number(enemy.money) || 0) * (state.constants.coin ? 2 : 1);
+       state.money += earned;     // 战斗奖金，幸运金币持有时翻倍
       shengji(state);
       // 实测（qiyue-exec-20261128-g 第 100 键）：杀掉君王怪会触发 afterBattle 的 openDoor 脚本，
       // 那扇 specialDoor 的开门同样是一次计数事件——一次战斗能连跳 2 次 cishu。
@@ -370,7 +374,8 @@ const zoneToObject = (zone) => {
 
 function snapshot(s) {
   return { x: s.loc.x, y: s.loc.y, hp: s.hp, atk: s.atk, def: s.def, mdef: s.mdef, money: s.money,
-    keys: { ...s.keys }, tools: { ...s.tools }, cishu: s.cishu, huoshan: s.huoshan };
+    keys: { ...s.keys }, tools: { ...s.tools }, constants: { ...(s.constants || {}) },
+    cishu: s.cishu, huoshan: s.huoshan };
 }
 
 

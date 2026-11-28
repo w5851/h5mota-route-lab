@@ -25,6 +25,18 @@ export function makeBounds(load, world, bossEnemy) {
     stalls.push({ bit: stall.bit, reward: stall.reward, closes: !!stall.closesAfterFirst });
   }
 
+  // 商人可反复用金币换 200 HP。保守地把所有尚未结算的战斗金币（幸运金币按双倍）和
+  // 未拾取的金钱袋都算作可用于购买，避免上界剪枝把“先买血再攒攻防”的路线剪掉。
+  let futureMoney = 0;
+  for (const c of load.cells) {
+    if (c.enemyId) futureMoney += (Number(load.enemys?.[c.enemyId]?.money) || 0) * 2;
+    if (c.id === "moneyPocket" && c.trigger === "getItem") futureMoney += 10;
+  }
+  const merchantHpRatio = Object.values(load.merchants || {})
+    .flatMap((m) => m.options || [])
+    .filter((o) => o.gain?.kind === "hp")
+    .reduce((best, o) => o.price > 0 ? Math.max(best, (o.gain.amount || 0) / o.price) : best, 0);
+
   // boss 侧的阈值：用“攻防都顶满”的最优情形算最少伤害（任何状态都不可能比这更好，所以是合法下界）。
   const atkCeil = load.initial.atk + stalls.reduce((n, s) => {
     const buys = s.closes ? 1 : 2;
@@ -50,7 +62,8 @@ export function makeBounds(load, world, bossEnemy) {
   // 实测 h5mota 的 per-turn 伤害是 (turn-1) 次：18313 回合只挨 18312。这里同样留一次余量，
   // 保证下界不高于真实值（上界剪枝必须保守，宁可少剪）。
   const bossMinDamage = Math.max(0, turns - 1) * incomingPerTurn;
-  return { hpItems, superPotion, stalls, atkCeil, defCeil, bossMinDamage, bossDef, bossAtk };
+  return { hpItems, superPotion, stalls, atkCeil, defCeil, bossMinDamage, bossDef, bossAtk,
+    futureMoney, merchantHpRatio };
 }
 
 /** 该状态还能拿到多少攻/防/HP。 */
@@ -68,6 +81,10 @@ export function upperBound(state, bounds) {
   let hp = state.hp;
   for (const it of bounds.hpItems) if (!bitOn(state.taken, it.bit)) hp += it.amount;
   if (bounds.superPotion >= 0 && !bitOn(state.taken, bounds.superPotion)) hp *= 2;
+  if (bounds.merchantHpRatio > 0) {
+    const availableMoney = Math.max(0, state.money) + bounds.futureMoney;
+    hp += Math.floor(availableMoney * bounds.merchantHpRatio);
+  }
   return { atk, def, hp };
 }
 

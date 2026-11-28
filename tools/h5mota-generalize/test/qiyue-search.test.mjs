@@ -249,7 +249,7 @@ test("bounds: the upper bound only prunes states that cannot win", async () => {
   const ub = upperBound(start, bounds);
   assert.equal(ub.atk, 27, "attack ceiling comes from the 12 red-jewel buys plus the sword");
   assert.equal(ub.def, 27);
-  assert.equal(ub.hp, 29000);
+  assert.ok(ub.hp >= 29000, "merchant HP purchases can only increase the conservative HP ceiling");
   assert.ok(bounds.bossMinDamage <= 18312, `boss lower bound must not exceed the best case (${bounds.bossMinDamage})`);
   assert.equal(aliveUpperBound(start, bounds), true, "the start state is still alive");
   // 反例：把红宝石摊位全买满并把武器摊关掉，攻上限掉到 12 → 破不了防 → 剪掉
@@ -266,8 +266,9 @@ test("bounds: the upper bound only prunes states that cannot win", async () => {
   for (const it of bounds.hpItems) taken = taken | (1n << BigInt(it.bit));
   if (bounds.superPotion >= 0) taken = taken | (1n << BigInt(bounds.superPotion));
   const drained = { ...start, hp: 100, taken };
-  assert.equal(upperBound(drained, bounds).hp, 100);
-  assert.equal(aliveUpperBound(drained, bounds), false, "with every potion gone 100 HP cannot survive the boss");
+  const noMerchantHp = { ...bounds, futureMoney: 0, merchantHpRatio: 0 };
+  assert.equal(upperBound(drained, noMerchantHp).hp, 100);
+  assert.equal(aliveUpperBound(drained, noMerchantHp), false, "with every potion gone 100 HP cannot survive the boss");
 });
 
 // 反事实开关：关掉领域/战斗伤害后，动作仍然合法、状态仍然一致（用来分离“够不到”和“打不过”）

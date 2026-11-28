@@ -96,6 +96,16 @@ test("coin: battle money is doubled while the coin is held", () => {
   assert.equal(r1.state.money - held.money, ENEMYS[fighter].money * 2, "the coin doubles battle money");
 });
 
+test("coin: picking it up does not add gold", () => {
+  const load = build(2, 1, [[1, 0, { id: "coin", cls: "items", trigger: "getItem" }]], { money: 5 });
+  const world = makeSearchWorld(load);
+  const start = initialState(load);
+  const pickup = expandQiyue(world, start).find((a) => a.kind === "item" && a.id === "coin");
+  const result = applyQiyueAction(world, load, start, pickup, { bossIdx: -1 });
+  assert.equal(result.state.money, 5);
+  assert.equal(result.state.constants.coin, 1);
+});
+
 test("paths: a two-shoe shortcut loses to the walk when only one shoe is left", () => {
   // review 2026-11-28 的原始反例：同一交互站位有两条路——
   //   上路：(1,0)(3,0) 是岩浆，跳两次 = 2 双鞋、0 掉血；

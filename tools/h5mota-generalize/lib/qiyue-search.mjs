@@ -135,22 +135,34 @@ export function moveCosts(world, state, opts = {}) {
   // opts.noJumps：只算“完全不跳”的走法。用来在鞋子不够时提供一条“多花血、不花鞋”的备选路径
   // （review 2026-11-28 反例：只有 1 双鞋时，跳跃路线被整体丢弃，连走路的备选都没了）。
   const allowJumps = opts.noJumps ? false : true;
+  const maxJumps = allowJumps ? Math.max(0, state.shoes ?? 0) : 0;
   // zoneScale=0 是“反事实探针”：把领域伤害关掉，用来分辨“够不到”和“扛不住”哪个是瓶颈。
   const zoneScale = world.zoneScale ?? 1;
   const zone = zoneScale === 0 ? EMPTY_ZONE : zoneAt(world, state.huoshan);
   const N = world.W * world.H * 4;
+  const stride = maxJumps + 1;
+  const labelCount = N * stride;
+  const labelCost = new Float64Array(labelCount).fill(Infinity);
+  const labelFrom = new Int32Array(labelCount).fill(-1);
+  const labelTerminal = new Uint8Array(labelCount);
   const cost = new Float64Array(N).fill(Infinity);
   // 没捡过的道具格是“终点”：可以踩上去（这就是捡道具），但不能当路过格——
   // 否则路径会顺手把道具捡了，计数 / huoshan 就和模型对不上（实测 qiyue-exec-20261128-c 第 13 个动作）。
-  const terminal = new Uint8Array(N);
   const jumps = new Int32Array(N).fill(Infinity);
   const from = new Int32Array(N).fill(-1);
   const keyOf = (x, y, d) => (y * world.W + x) * 4 + d;
+  const labelKeyOf = (nodeKey, jumpCount) => nodeKey * stride + jumpCount;
+  const nodeKeyOf = (labelKey) => Math.floor(labelKey / stride);
+  const jumpCountOf = (labelKey) => labelKey % stride;
   const start = keyOf(state.x, state.y, state.dir ?? 0);
+  const startLabel = labelKeyOf(start, 0);
+  labelCost[startLabel] = 0;
   cost[start] = 0;
-  const heap = [start];
+  jumps[start] = 0;
+  const heap = [startLabel];
   // 先按领域伤害代价、再按跳跃次数（跳跃靴是消耗品，必须计价）
-  const less = (a, b) => (cost[a] < cost[b]) || (cost[a] === cost[b] && jumps[a] < jumps[b]);
+  const less = (a, b) => (labelCost[a] < labelCost[b]) ||
+    (labelCost[a] === labelCost[b] && jumpCountOf(a) < jumpCountOf(b));
   const push = (v) => { heap.push(v); let i = heap.length - 1;
     while (i > 0) { const p = (i - 1) >> 1; if (!less(heap[i], heap[p])) break; [heap[i], heap[p]] = [heap[p], heap[i]]; i = p; } };
   const pop = () => { const top = heap[0], last = heap.pop();
@@ -162,11 +174,13 @@ export function moveCosts(world, state, opts = {}) {
     return top; };
   while (heap.length) {
     const cur = pop();
-    if (terminal[cur]) continue;                                  // 道具格只落脚，不穿越
-    const d = cur & 3, cell = cur >> 2;
+    if (labelTerminal[cur]) continue;                             // 道具格只落脚，不穿越
+    const node = nodeKeyOf(cur);
+    const usedJumps = jumpCountOf(cur);
+    const d = node & 3, cell = node >> 2;
     const x = cell % world.W, y = (cell / world.W) | 0;
     const here = cellAt(world, x, y);
-    const base = cost[cur];
+    const base = labelCost[cur];
     const arrowHere = arrowDirOf(here);
     for (let di = 0; di < 4; di++) {
       const name = ALL_DIRS[di];
@@ -184,12 +198,18 @@ export function moveCosts(world, state, opts = {}) {
         const nc = base + stepCost;
         if (nc < state.hp) {
           const k = keyOf(nx, ny, di);
-          const nj = jumps[cur];
+          const nextLabel = labelKeyOf(k, usedJumps);
           const itemHere = world.itemIds.has(ny * world.W + nx) && !bit(state.taken, world.itemIds.get(ny * world.W + nx));
-          if (nc < cost[k] || (nc === cost[k] && nj < jumps[k])) {
-            cost[k] = nc; jumps[k] = nj; from[k] = cur;
-            terminal[k] = itemHere ? 1 : 0;
-            push(k);
+          if (nc < labelCost[nextLabel]) {
+            labelCost[nextLabel] = nc;
+            labelFrom[nextLabel] = cur;
+            labelTerminal[nextLabel] = itemHere ? 1 : 0;
+            if (nc < cost[k] || (nc === cost[k] && usedJumps < jumps[k])) {
+              cost[k] = nc;
+              jumps[k] = usedJumps;
+              from[k] = cur;
+            }
+            push(nextLabel);
           }
         }
       }
@@ -203,15 +223,27 @@ export function moveCosts(world, state, opts = {}) {
         // 实测（同一份录像第 105 键）：没钥匙也能跳过去，只是门不会被开。所以这里不拦。
         const lx = x + 2 * dx, ly = y + 2 * dy;
         const landing = cellAt(world, lx, ly);
-        if (landing && !landing.id) {
+        if (landing && !landing.id && usedJumps < maxJumps) {
           const k = keyOf(lx, ly, di);
-          const nc = base, nj = jumps[cur] + 1;
-          if (nc < cost[k] || (nc === cost[k] && nj < jumps[k])) { cost[k] = nc; jumps[k] = nj; from[k] = cur; push(k); }
+          const nextJumps = usedJumps + 1;
+          const nextLabel = labelKeyOf(k, nextJumps);
+          const nc = base;
+          if (nc < labelCost[nextLabel]) {
+            labelCost[nextLabel] = nc;
+            labelFrom[nextLabel] = cur;
+            if (nc < cost[k] || (nc === cost[k] && nextJumps < jumps[k])) {
+              cost[k] = nc;
+              jumps[k] = nextJumps;
+              from[k] = cur;
+            }
+            push(nextLabel);
+          }
         }
       }
     }
   }
-  return { cost, jumps, from, keyOf, startDir: state.dir ?? 0 };
+  return { cost, jumps, from, keyOf, labelKeyOf, nodeKeyOf, jumpCountOf,
+    labelCost, labelFrom, startLabel, maxJumps, startDir: state.dir ?? 0 };
 }
 
 // 走到某格的最小代价（朝向不重要：交互键自己会把勇士转向目标）
@@ -223,10 +255,14 @@ const arriveAt = (mc, world, state, x, y, { standOk = true, mcNoJump = null, sho
   const consider = (src, srcName) => {
     for (let d = 0; d < 4; d++) {
       const k = src.keyOf(x, y, d);
-      const c = src.cost[k];
-      if (!Number.isFinite(c)) continue;
-      if (src.jumps[k] > shoes) continue;                 // 鞋子不够的路径直接排掉，而不是整体作废
-      if (!best || c < best.cost) best = { cost: c, dir: d, key: k, mc: src, via: srcName };
+      for (let j = 0; j <= src.maxJumps && j <= shoes; j++) {
+        const labelKey = src.labelKeyOf(k, j);
+        const c = src.labelCost[labelKey];
+        if (!Number.isFinite(c)) continue;
+        if (!best || c < best.cost || (c === best.cost && j < best.jumps)) {
+          best = { cost: c, dir: d, key: k, labelKey, jumps: j, mc: src, via: srcName };
+        }
+      }
     }
   };
   consider(mc, "jump");
@@ -237,7 +273,7 @@ const arriveAt = (mc, world, state, x, y, { standOk = true, mcNoJump = null, sho
 const bestFacing = (mc, world, state, sx, sy, x, y, extra = {}) => {
   const best = arriveAt(mc, world, state, x, y, { standOk: false, ...extra });
   if (!best) return null;
-  const built = pathTo(best.mc, world, best.mc.keyOf(sx, sy, best.mc.startDir), best.key);
+  const built = pathTo(best.mc, world, best.mc.startLabel, best.labelKey);
   return { ...best, path: built.steps, jumps: built.jumps, jumpMids: built.jumpMids };
 };
 
@@ -250,10 +286,13 @@ const bestApproach = (mc, world, state, sx, sy, tx, ty, extra = {}) => {
     const px = tx - dx, py = ty - dy;
     const arr = arriveAt(mc, world, state, px, py, extra);
     if (!arr) continue;
-    if (!best || arr.cost < best.cost) best = { cost: arr.cost, dir: d, key: arr.key, standX: px, standY: py, mc: arr.mc };
+    if (!best || arr.cost < best.cost || (arr.cost === best.cost && arr.jumps < best.jumps)) {
+      best = { cost: arr.cost, dir: d, key: arr.key, labelKey: arr.labelKey, jumps: arr.jumps,
+        standX: px, standY: py, mc: arr.mc };
+    }
   }
   if (!best) return null;
-  const built = pathTo(best.mc, world, best.mc.keyOf(sx, sy, best.mc.startDir), best.key);
+  const built = pathTo(best.mc, world, best.mc.startLabel, best.labelKey);
   return { ...best, path: built.steps, jumps: built.jumps, jumpMids: built.jumpMids };
 };
 
@@ -265,10 +304,11 @@ function pathTo(mc, world, startKey, endKey) {
   let k = endKey;
   let guard = 0;
   while (k !== startKey && k >= 0 && guard++ < 4096) {
-    const prev = mc.from[k];
+    const prev = mc.labelFrom[k];
     if (prev < 0) break;
-    const cell = k >> 2, pcell = prev >> 2;
-    const dir = ALL_DIRS[k & 3];
+    const node = mc.nodeKeyOf(k), prevNode = mc.nodeKeyOf(prev);
+    const cell = node >> 2, pcell = prevNode >> 2;
+    const dir = ALL_DIRS[node & 3];
     if (pcell === cell) out.push({ dir, turn: true });
     else {
       const cx = cell % world.W, cy = (cell / world.W) | 0;
@@ -340,10 +380,11 @@ export function expandQiyue(world, state) {
 }
 
 export const stateKey = (s) =>
-  `${s.x},${s.y},${s.dir}|${s.taken}|${s.killed}|${s.opened}|${s.stage}|${s.closed}|${s.gates}|${s.cishu}|${s.huoshan}`;
+  `${s.x},${s.y},${s.dir}|${s.taken}|${s.killed}|${s.opened}|${s.stage}|${s.closed}|${s.gates}|${s.regionMask}|${s.cishu}|${s.huoshan}|${s.mdef}`;
 
 const dominates = (a, b) =>
-  a.hp >= b.hp && a.atk >= b.atk && a.def >= b.def && a.money >= b.money && a.shoes >= b.shoes &&
+  a.hp >= b.hp && a.atk >= b.atk && a.def >= b.def && a.mdef >= b.mdef &&
+  a.money >= b.money && a.shoes >= b.shoes &&
   a.ky >= b.ky && a.kb >= b.kb && a.kr >= b.kr;
 
 export function initialState(load) {
@@ -351,6 +392,7 @@ export function initialState(load) {
   return {
     x: load.initial.loc.x, y: load.initial.loc.y, dir: 0,
     hp: load.initial.hp, atk: load.initial.atk, def: load.initial.def, mdef: load.initial.mdef || 0,
+    constants: { ...(load.initial.constants || {}) },
     money: load.initial.money, ky: k.yellowKey || 0, kb: k.blueKey || 0, kr: k.redKey || 0,
     shoes: (load.initial.tools || {}).jumpShoes || 0,
     cishu: 0, huoshan: 0, taken: 0n, killed: 0n, opened: 0n, stage: 0n, closed: 0n, gates: 0n, regionMask: 0n,
@@ -375,7 +417,7 @@ export function itemEffectOf(load, id) {
   // 所以越晚拿越强，搜索自己会把它排到最后（早拿的血量被同一状态支配）。
   const mul = eff.match(/core\.status\.hero\.(\w+) \*= (\d+(?:\.\d+)?)/);
   if (mul) return { kind: mul[1], mul: Number(mul[2]) };
-  if (id === "coin") return { kind: "money", amount: 1 };
+  if (id === "coin") return { kind: "constant", id: "coin" };
   if (/Key$/.test(id)) return { kind: "key", key: id, amount: 1 };
   return null;
 }
@@ -394,6 +436,7 @@ function applyEffect(state, eff) {
   else if (eff.kind === "def") state.def += eff.amount;
   else if (eff.kind === "mdef") state.mdef += eff.amount;
   else if (eff.kind === "money") state.money += eff.amount;
+  else if (eff.kind === "constant") return;
   else if (eff.kind === "key") {
     if (eff.key === "yellowKey") state.ky += eff.amount;
     else if (eff.key === "blueKey") state.kb += eff.amount;
@@ -450,8 +493,10 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
     const eff = itemEffectOf(load, a.id);
     if (!eff) return { reject: "no static item effect" };
     const nx = { ...cur, hp: cur.hp - a.cost, shoes: cur.shoes - jumpsNeeded, x: a.x, y: a.y, dir: a.dir,
-      taken: setBit(cur.taken, a.bit), depth: cur.depth + 1, parent: cur, via: { ...a } };
+      taken: setBit(cur.taken, a.bit), constants: { ...(cur.constants || {}) },
+      depth: cur.depth + 1, parent: cur, via: { ...a } };
     applyEffect(nx, eff);
+    if (eff.kind === "constant") nx.constants[eff.id] = (nx.constants[eff.id] || 0) + 1;
     applyCrossed(nx);
     return { state: markRegion(nx) };
   }
@@ -506,7 +551,8 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
   }
   if (a.kind === "enemy") {
     const enemy = load.enemys[a.id];
-    const dmg = battleDamage(enemy, { hp: cur.hp - a.cost, atk: cur.atk, def: cur.def, mdef: cur.mdef, items: {} }, load.values);
+    const dmg = battleDamage(enemy, { hp: cur.hp - a.cost, atk: cur.atk, def: cur.def, mdef: cur.mdef,
+      items: { coin: cur.constants?.coin ? 1 : 0 } }, load.values);
     // 反事实模式（ignoreDamage）下，战斗伤害本来就是 0，所以也不能用“会打死我”当拒绝理由，
     // 否则“无限血”实验仍然会被真实伤害挡住（review 2026-11-28 指出）。
     const battleCost = world.ignoreDamage ? 0 : (dmg ? dmg.damage : Infinity);
