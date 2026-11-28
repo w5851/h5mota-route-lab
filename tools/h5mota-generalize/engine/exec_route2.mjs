@@ -295,7 +295,22 @@ while (guard++ < 60) {
     }
     if (standOk) {
       const d2 = await dump();
+      // 硬校验：必须真的站在目标的正上下左右，否则不算靠近（之前就是这里放过了）
+      const md = Math.abs(d2.hero.loc.x - step.x) + Math.abs(d2.hero.loc.y - step.y);
+      if (md !== 1) {
+        console.log(`  [不在旁边] hero=(${d2.hero.loc.x},${d2.hero.loc.y}) 目标=(${step.x},${step.y}) manhattan=${md}`);
+      } else {
       const target = step.y * d2.W + step.x;
+      // 目标身份校验：地图会在游戏中变化（怪/地形互换），对不上就立刻重规划
+      const cNow = d2.cells[target];
+      const stillEnemy = cNow.cls === "enemys" || cNow.cls === "enemy48";
+      if (step.kind === "enemy" && !stillEnemy) {
+        console.log(`  [目标变了] (${step.x},${step.y}) 现在=${cNow.cls}:${cNow.id}`);
+      } else if (step.kind === "door" && !(cNow.keys && cNow.keys.length)) {
+        console.log(`  [目标变了] (${step.x},${step.y}) 现在=${cNow.cls}:${cNow.id}`);
+      } else if (step.kind === "wall" && !cNow.canBreak) {
+        console.log(`  [目标变了] (${step.x},${step.y}) 现在=${cNow.cls}:${cNow.id}`);
+      } else {
       const pos = d2.hero.loc.y * d2.W + d2.hero.loc.x;
       const dir = target === pos + 1 ? "right" : target === pos - 1 ? "left" : target === pos + d2.W ? "down" : "up";
       const hpB = d2.hero.hp;
@@ -311,11 +326,31 @@ while (guard++ < 60) {
         await moveStep(page, dir);
         await settle(hpB);
       }
+      // 动作后等一下再采样（战斗/动画是异步的，早采会把成功判成无效）
+      await page.waitForTimeout(350);
+      // 有残留事件/锁就清掉，否则后续按键会被忽略
+      for (let i = 0; i < 4; i++) {
+        const stx = await page.evaluate(() => ({ lock: !!core.status.lockControl, ev: core.status.event && core.status.event.id }));
+        if (!stx.lock && !stx.ev) break;
+        await page.keyboard.press("Enter");
+        await page.waitForTimeout(180);
+      }
       const fin = await getState(page);
-      console.log(`  ${step.kind}:${step.id}(${step.x},${step.y}) -> hp=${fin.hp} atk=${fin.atk} def=${fin.def}${fin.gameOver ? (fin.win ? " WIN" : " DEAD") : ""}`);
-      idx++;
-      await lootReachable(Number(process.env.LOOT_MAX || 40)); // 走完一步就把可达道具吃掉（不设小上限，避免漏掉飞行器）
-      continue;
+      const d3 = await dump();
+      // 硬校验：坐标变了 / 血量变了 / 目标已经不在，三者至少一个才算真成功
+      const moved = d3.hero.loc.x !== d2.hero.loc.x || d3.hero.loc.y !== d2.hero.loc.y;
+      const gone = !(d3.cells[target].cls === "enemys" || d3.cells[target].cls === "enemy48" || d3.cells[target].canBreak || (d3.cells[target].keys && d3.cells[target].keys.length));
+      const okStep = moved || fin.hp !== hpB || gone;
+      console.log(`  ${step.kind}:${step.id}(${step.x},${step.y}) -> hp=${fin.hp} atk=${fin.atk} def=${fin.def}${okStep ? "" : " [无效!]"}${fin.gameOver ? (fin.win ? " WIN" : " DEAD") : ""}`);
+      if (fin.gameOver) break;
+      if (okStep) {
+        idx++;
+        await lootReachable(Number(process.env.LOOT_MAX || 40));
+        continue;
+      }
+      // 无效动作 -> 当作失败，走下面的重规划
+      }
+      }
     }
   }
   // 失败 -> 重规划
