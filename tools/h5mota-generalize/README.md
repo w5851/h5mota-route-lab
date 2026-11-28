@@ -2,7 +2,7 @@
 
 泛化测试工具集：在 [h5mota.com](https://h5mota.com) 广场上挑选**非高层塔**，用自建的塔模型 + 搜索求出高于榜单 MAX 的成绩，并在真实引擎里回放验证。
 
-所有脚本都从环境变量 `H5MOTA_WORK`（默认当前目录）解析数据目录，结构如下：
+本机或夜间远机执行前，先看[ds 任务单](../../docs/dev/active/ds-mota-next-run.md)。本工具的静态地图读取器依赖 adapter 的 acorn，请先在仓库根目录运行 `npm ci --prefix tools/h5mota-adapter`。候选、缓存和实验输出由环境变量 `H5MOTA_WORK`（默认当前目录）指定：
 
 ```
 $H5MOTA_WORK/
@@ -40,7 +40,7 @@ node grid.mjs <游戏名>                 # 打印 ASCII 地图（# 墙 / D 门 
 node show_map.mjs <游戏名>              # 列出全部敌人/道具及其数值
 ```
 
-注意：**地图网格在 `project/floors.min.js`**（普通 `floors.js` 是 404），不要漏。
+下载器检查每一层：优先 `floors.min.js`，缺失的楼层按 `data.main.floorIds` 取 `floors/<id>.js`。缺少必需文件会报错。格子数量从地图读取，不以事件文本里的 ID 代替。支持 `grid.mjs <塔> [楼层]` 和 `show_map.mjs <塔> [楼层]`；图上 `.` 是空格，`?` 是未知编号，`~` 是尚未解释行为的已知格。这些静态数据不能说明实机可通关。
 
 ### 4. 从真实引擎导出伤害真值表
 
@@ -77,17 +77,17 @@ npx --yes --package @playwright/cli playwright-cli -s=h5 run-code --filename pla
 
 ### 6. 回放验证
 
-用 `playwright/` 下的片段在引擎里逐步执行路线，读取真实 HP，与自算结果对比。
+ds 可以用 [replay_native.py](replay_native.py) 自动重放原生录像，再用 [check-claim.mjs](check-claim.mjs) 核对证据。一套是游戏引擎实际播放，另一套检查文件身份和分数。标准 HP 结算样板的用法与适用限制见[验收包契约](../../docs/research/ds-mota-workflow.md#验收包契约)。探针读取伤害表或临时修改人物属性，只用于建模。
 
 ## 当前进展
 
 靶子 **DD459No2**（1 层 13×13，榜单 MAX=109，264 人玩过）：
 
-- 地图零光环特技、零事件、`functions.js` 为默认模板；
+- 按该次样板特技表，初始地图的怪物未命中所筛的光环特技；本层有战后胜利事件；
 - 通关条件：`afterBattle["7,0"]` —— 杀掉 (7,0) 的 skeletonCaptain；
 - boss 入口唯一：黄门 (3,1) → 红宝石 (3,2) → 空地 (4,2) → 绿史莱姆 (5,2) → 红血瓶 (5,1) → 蓝门 (6,1) → (7,1)，或从 (8,1) 的 skeletonWarrior 进入；
 - 资源上限：HP 2100 + 全部血瓶 3250 = 5350；宝石 7 红 6 蓝 → 攻 15 / 防 9；
-- 在攻 15/防 9 下，到 boss 的最小 HP 代价约 3683（boss 本身 2731）——**理论上限远高于记录 109**；
+- 把攻防按 15/9 的峰值计、忽略资源取得时机，示例路径费用约 3683（boss 本身 2731）。这不证明存在超过 109 的合法路线；
 - 但真实开局钥匙为 0，需要边打边取，搜索尚未找到完整合法路线（详见 `docs/h5mota-generalize-2026-11-27.md`）。
 
 ## 待办
