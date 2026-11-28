@@ -58,11 +58,21 @@ CAPTURE = r"""r => {
   if (typeof c.events.eventdata.afterBattle === "function") observe(c.events.eventdata,"afterBattle",(id,x,y) => {
     a.battles.push({id,x,y,...snap()});
   });
+  // Keep the ending frame on screen for the screenshot: once the score text is captured, skip the
+  // gameOver hand-off, which is what clears the canvas and brings the title splash back.
+  const oldGameOver = c.events.gameOver;
+  if (typeof oldGameOver === "function") c.events.gameOver = function(...args) {
+    if (a.settlement) { a.frozen = true; return; }
+    return oldGameOver.apply(this,args);
+  };
   c.startGame(r.hard,r.seed,actions);
   setInterval(() => {
     const v=c.status.replay;
     if (c.isReplaying() && v) {
       v.speed = 24;
+      // Hold the ending on screen: once the settlement text is observed the replay must not resume,
+      // otherwise the engine walks past it and the screenshot shows the title splash instead.
+      if (a.settlement) { v.pausing = true; return; }
       if (v.pausing && !v.failed && !c.status.event?.id && !c.isMoving() && !v.animate) c.resumeReplay();
     }
   },10);
@@ -122,6 +132,11 @@ def main():
             finally:
                 if not page.is_closed():
                     rec = page.evaluate("() => window.nativeEvidence || {}")
+                    # The title splash overlay is unrelated to the game canvas and sits on top of it;
+                    # hide it so the screenshot shows the actual ending frame.
+                    page.evaluate("""() => { const d = document.getElementById('startImageBackgroundDiv');
+                      if (d) d.style.display = 'none'; }""")
+                    page.wait_for_timeout(120)
                     page.screenshot(path=str(dest/"settlement.png"), timeout=8000)
                 browser.close()
     finally:

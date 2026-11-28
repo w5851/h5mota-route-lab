@@ -34,10 +34,13 @@ export function searchRoute(model, opts = {}) {
   if (!bossBlockers.length) throw new Error("boss cell is not a blocker: " + bossCell);
   const bossBi = bossBlockers[0];
 
+  // 开局道具必须取建模结果，不能在这里另写一份默认值：1minute 的开局是 0 钥匙 0 镐，
+  // 旧代码把 pick 写死成 1 会凭空多给一次破墙，搜出的路线在引擎里走不通。
   const start = {
     mask: 1n << BigInt(model.startComp),
     hp: model.hero.hp, atk: model.hero.atk, def: model.hero.def, mdef: model.hero.mdef || 0,
-    ky: 0, kb: 0, kr: 0, pick: 1, bomb: 0, fly: 0,
+    ky: model.initial.ky, kb: model.initial.kb, kr: model.initial.kr,
+    pick: model.initial.pick, bomb: model.initial.bomb, fly: model.initial.fly,
     dmg: 0, depth: 0, parent: null, via: null, pri: 0,
   };
   model.applyItems(start, model.startComp);
