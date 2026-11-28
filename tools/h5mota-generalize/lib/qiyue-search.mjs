@@ -290,12 +290,24 @@ export function itemEffectOf(load, id) {
   if (scaled) return { kind: scaled[1], amount: load.values[scaled[2]] ?? 0 };
   const flat = eff.match(/core\.status\.hero\.(\w+) \+= (\d+)/);
   if (flat) return { kind: flat[1], amount: Number(flat[2]) };
+  // 乘法类道具：本塔的圣水 superPotion 是 core.status.hero.hp *= 2（生命翻倍），
+  // 所以越晚拿越强，搜索自己会把它排到最后（早拿的血量被同一状态支配）。
+  const mul = eff.match(/core\.status\.hero\.(\w+) \*= (\d+(?:\.\d+)?)/);
+  if (mul) return { kind: mul[1], mul: Number(mul[2]) };
   if (id === "coin") return { kind: "money", amount: 1 };
   if (/Key$/.test(id)) return { kind: "key", key: id, amount: 1 };
   return null;
 }
 
 function applyEffect(state, eff) {
+  if (eff.mul != null) {
+    if (eff.kind === "hp") state.hp = Math.floor(state.hp * eff.mul);
+    else if (eff.kind === "atk") state.atk = Math.floor(state.atk * eff.mul);
+    else if (eff.kind === "def") state.def = Math.floor(state.def * eff.mul);
+    else if (eff.kind === "mdef") state.mdef = Math.floor(state.mdef * eff.mul);
+    else if (eff.kind === "money") state.money = Math.floor(state.money * eff.mul);
+    return;
+  }
   if (eff.kind === "hp") state.hp += eff.amount;
   else if (eff.kind === "atk") state.atk += eff.amount;
   else if (eff.kind === "def") state.def += eff.amount;
@@ -325,13 +337,25 @@ export function searchQiyue(load, options = {}) {
   const unsupported = new Map();
   const start = initialState(load);
   heap.push(start);
-  // 本塔的 boss 需要 atk>=27 才能破防、def>=28 才能免伤，所以“终局 HP”在前期恒为 -1e9 没有梯度。
-  // 用“已经拿到的攻防进度 + 现存的 HP/金币”当启发式，先逼着搜索去补属性，再谈打 boss。
+  // 本塔的 boss（E300）要 atk>=27 才破防、def>=27 才把伤害压到 1/回合，
+  // 所以“终局 HP”在前期恒为 -1e9、没有梯度；用攻防进度 + 血线 + 金币当启发式。详见
+  // docs/dev/active/2026-11-28_qiyue-win-condition.md。
   const prio = (s) => {
     if (options.heuristic === "boss") return -bossFinalHp(s, bossEnemy, load) - s.hp * 1e-3;
-    const atkNeed = 27, defNeed = 28;
-    return -(Math.min(s.atk, atkNeed) - 10) * 800 - (Math.min(s.def, defNeed) - 10) * 800 - s.hp - s.money * 5
-      + s.depth * 0.01;
+    // 实测（2026-11-28 第二轮）：E300 hp 18313 / atk 28 / def 26。
+    //   atk 26 → 打不动；atk 27 → 1 伤/回合 × 18313 回合 = 18312 伤害；
+    //   def 26 → 2 伤/回合（36624 伤害，必死）；def 27 → 1 伤/回合。
+    // 所以门槛是 atk 27 / def 27 / HP > 18312，而 HP 只能靠“先把药水全喝了、最后再拿圣水（hp*=2）”。
+    const atkNeed = 27, defNeed = 27;
+    const progress = (Math.min(s.atk, atkNeed) - 10) * 1000 + (Math.min(s.def, defNeed) - 10) * 1000;
+    // 只保一个“别把自己玩死”的血线；终局血量靠药水 + 圣水，不靠中途攒血。
+    const hpFloor = 1200;
+    const hpGap = Math.max(0, hpFloor - s.hp);
+    // 金币按“能买到的最贵一步”封顶：再多的钱也超过不了 20 金的剑/盾
+    const moneyUseful = Math.min(s.money, 20);
+    // 字典序：先攻防进度，再血线，再血量，最后金币。之前用线性加权，
+    // 结果“攒 30 金、血量 1”压过了“买掉宝石、血量 3000”，搜索自己把自己饿死。
+    return -progress * 1e6 - hpGap * 1e4 - s.hp * 10 - moneyUseful * 100 + s.depth * 0.01;
   };
   let best = null;
   let bestPartial = null;
@@ -358,6 +382,8 @@ export function searchQiyue(load, options = {}) {
       else if (a.kind === "item") counters.itemOffered++;
       else if (a.kind === "door") counters.doorOffered++;
       if (a.cost >= cur.hp) continue;
+      // 血量地板：低于它就不要再扩张（饿死型状态曾经霸占 beam，最后 HP 1 却没法花掉金币）
+      if (cur.hp - a.cost < (options.hpFloor ?? 0)) continue;
       // 跳跃靴是消耗品：一条路径里用掉几双就得有几双
       const jumpsNeeded = a.jumps || 0;
       if (jumpsNeeded > cur.shoes) continue;
@@ -456,6 +482,12 @@ export function reconstructQiyue(state) {
   }
   return chain.reverse();
 }
+
+
+
+
+
+
 
 
 

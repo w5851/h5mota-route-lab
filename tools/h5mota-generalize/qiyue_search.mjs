@@ -17,10 +17,12 @@ const project = resolve(opt("project", join("target", "ds-work", "towers", "qiyu
 const outPath = resolve(opt("out", join("target", "claims", "qiyue-search-20261128-a", "candidate.json")));
 const pops = Number(opt("pops", 20000));
 const beam = argv.includes("--beam") ? Number(opt("beam", 1500)) : Infinity;
+// 血量地板：低于它就不扩张（可选；默认 0 = 不设）。七月火山实测用 400 能避免“攒钱饿死”的状态霸占 beam。
+const hpFloor = Number(opt("hp-floor", 0));
 
 const load = loadQiyue({ runtimePath: runtime, projectDir: project });
 const t0 = Date.now();
-const res = searchQiyue(load, { maxPops: pops, beam });
+const res = searchQiyue(load, { maxPops: pops, beam, hpFloor });
 const ms = Date.now() - t0;
 const chosen = res.best || res.bestPartial;
 const chain = chosen ? reconstructQiyue(chosen) : [];
@@ -62,6 +64,7 @@ writeFileSync(outPath, JSON.stringify(summary, null, 1) + "\n", "utf8");
 console.log(JSON.stringify({ out: outPath, ms, pops: res.pops, states: res.states,
   best: summary.best, chainLen: chain.length,
   unsupported: res.unsupported.slice(0, 8), logTail: res.log.slice(-3) }, null, 1));
+
 
 
 

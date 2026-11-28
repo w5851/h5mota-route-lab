@@ -140,3 +140,36 @@ test("simulateKeys: a jump over a keyed door opens it only when the key is in ha
   assert.deepEqual([jump2.after.x, jump2.after.y], [2, 0], "a keyless jump still crosses");
   assert.equal(jump2.after.cishu, 0, "the door stays shut, so nothing is counted");
 });
+
+// 胜负算术：E300 hp 18313 / atk 28 / def 26。这条 fixture 把整塔的“能不能赢”钉死，
+// 免得以后再靠嘴说“上限多少”。（实测来源见 docs/dev/active/2026-11-28_qiyue-win-condition.md）
+test("E300 win condition: atk 27 + def 27 needs more than 18312 HP", () => {
+  const tower = load;
+  const boss = tower.enemys.E300;
+  assert.equal(boss.hp, 18313);
+  assert.equal(boss.def, 26);
+  const at = (atk, def, hp) => battleDamage(boss, { hp, atk, def, mdef: 0, items: {} }, tower.values);
+
+  assert.equal(at(26, 27, 29000), null, "atk 26 cannot even break the boss's defence");
+  const even = at(27, 27, 29000);
+  assert.equal(even.turn, 18313, "one damage per round means 18313 rounds");
+  assert.equal(even.damage, 18312);
+  assert.equal(at(27, 26, 29000).damage, 36624, "def 26 doubles the incoming damage");
+  // 全塔可拾取道具里没有任何攻/防，攻防只能来自 26 个摊位：12 次红宝石 + 剑 = 27 攻
+  const stalls = Object.values(tower.stalls);
+  assert.equal(stalls.length, 26);
+  assert.equal(stalls.filter((s) => /redJewel/.test(s.reward)).length, 6);
+  assert.equal(stalls.filter((s) => /blueJewel/.test(s.reward)).length, 6);
+  assert.equal(stalls.filter((s) => /sword/.test(s.reward)).length, 1);
+  assert.equal(stalls.filter((s) => /shield/.test(s.reward)).length, 1);
+  // 圣水是 hp *= 2：只有它能把这 18312 点伤害扛下来
+  assert.equal(tower.itemEffect.superPotion, "core.status.hero.hp *= 2");
+  const potionHp = 500 + tower.cells.reduce((n, c) => {
+    if (c.trigger !== "getItem" || !c.id) return n;
+    const v = tower.values[c.id];
+    return /Potion/.test(c.id) && typeof v === "number" && !/super/.test(c.id) ? n + v : n;
+  }, 0);
+  assert.ok(potionHp * 2 > 18312, `all potions doubled (${potionHp * 2}) must beat 18312`);
+  assert.ok(potionHp < 18313, "without the 圣水 doubling the hero's HP is not enough");
+});
+
