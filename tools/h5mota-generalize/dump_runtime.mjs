@@ -11,6 +11,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, join, resolve, dirname } from "node:path";
 import { chromium } from "playwright";
+import { parseProjectMin } from "./lib/project.mjs";
 
 const argv = process.argv.slice(2);
 const root = resolve(argv[0] || ".");
@@ -18,6 +19,11 @@ const opt = (n, d) => { const i = argv.indexOf("--" + n); return i >= 0 ? argv[i
 const out = resolve(opt("out", "runtime_dump.json"));
 const mode = Number(opt("mode", "1"));
 const hardName = opt("hard-name", null);
+let staticMaps = null;
+try {
+  const packed = await readFile(join(root, "project", "project.min.js"), "utf8");
+  staticMaps = parseProjectMin(packed).maps;
+} catch {}
 const chrome = process.env.CHROME_PATH || "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
   ".png": "image/png", ".jpg": "image/jpeg", ".mp3": "audio/mpeg", ".h5data": "application/octet-stream" };
@@ -65,7 +71,7 @@ if (difficulties.length) {
   // Highest difficulty = last entry in the tower's own list.
   const index = hardName ? difficulties.findIndex((t) => t === hardName) : difficulties.length - 1;
   if (index < 0) throw new Error(`difficulty ${hardName} not in ${JSON.stringify(difficulties)}`);
-  await page.locator("#levelChooseButtons .startButton").nth(index).click();
+  await page.locator("#levelChooseButtons .startButton").nth(index).evaluate((el) => el.click());
   chosenHard = difficulties[index];
   await page.waitForTimeout(1000);
 } else {
@@ -88,20 +94,36 @@ for (let i = 0; i < 160; i++) {
 }
 const after = await waitIdle();
 
-const dump = await page.evaluate(() => {
+const dump = await page.evaluate((staticMaps) => {
   const fid = core.status.floorId, F = core.floors[fid];
   const H = F.map.length, W = F.map[0].length;
   const cells = [];
+  let runtimeMapOk = false;
+  try {
+    const sm = core.status.maps && core.status.maps[fid];
+    runtimeMapOk = !!(sm && sm.map && sm.map.length && sm.map[0] && sm.map[0].length);
+  } catch (e) {}
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
-      const b = core.getBlock(x, y), ev = b && b.event;
+      let ev = null;
+      if (runtimeMapOk) {
+        const b = core.getBlock(x, y);
+        ev = b && b.event;
+      }
+      if (!ev) {
+        const n = F.map[y][x];
+        ev = n ? (staticMaps?.[String(n)] ?? staticMaps?.[n] ?? null) : null;
+      }
+      const fallbackNoPass = ev ? ev.canPass !== true : true;
       cells.push({
         x, y,
         id: ev ? ev.id : "",
         cls: ev ? ev.cls : "",
-        noPass: core.noPass(x, y),
+        // Keep the live event object for project-specific hazards and shop/NPC triggers.
+        eventData: ev ? { trigger: ev.trigger ?? null, canBreak: !!ev.canBreak, keys: ev.doorInfo?.keys ? Object.keys(ev.doorInfo.keys) : null } : null,
+        noPass: runtimeMapOk ? core.noPass(x, y) : fallbackNoPass,
         canBreak: !!(ev && ev.canBreak),
-        empty: core.getBlockId ? (core.getBlockId(x, y) == null) : !ev,
+        empty: runtimeMapOk && core.getBlockId ? (core.getBlockId(x, y) == null) : !ev,
         canPass: !!(ev && ev.canPass),
         keys: ev && ev.doorInfo && ev.doorInfo.keys ? Object.keys(ev.doorInfo.keys) : null,
         winAfter: !!(ev && ev.afterBattle && /win/.test(JSON.stringify(ev.afterBattle))),
@@ -130,7 +152,7 @@ const dump = await page.evaluate(() => {
     items: { keys: core.status.hero.items.keys, tools: core.status.hero.items.tools, constants: core.status.hero.items.constants },
     flags: core.status.hero.flags, startText: null,
   };
-});
+}, staticMaps);
 dump.name = await page.evaluate(() => core.firstData.name);
 dump.version = await page.evaluate(() => core.firstData.version);
 dump.hard = chosenHard;

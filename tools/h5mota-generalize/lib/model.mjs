@@ -10,11 +10,23 @@ import { loadTower, damageOf, arrowDirOf } from "./tower.mjs";
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
 export function loadDamageTable(name) {
-  const p = path.join(process.env.H5MOTA_WORK || ".", `dmg_${name}.json`);
-  if (!fs.existsSync(p)) return null;
+  const work = process.env.H5MOTA_WORK || ".";
+  const candidates = [`dmg_${name}.json`, name === "qiyuehuoshan" ? "dmg_qiyue.json" : null].filter(Boolean);
+  const p = candidates.map((f) => path.join(work, f)).find((f) => fs.existsSync(f));
+  if (!p) return null;
   const raw = JSON.parse(fs.readFileSync(p, "utf8"));
+  const payload = typeof raw.result === "string" ? JSON.parse(raw.result) : raw;
   const map = new Map();
-  for (const row of raw.rows) map.set(row.id, row.v);
+  for (const row of payload.rows || []) {
+    const values = row.v || row.dmg;
+    if (!values) continue;
+    const normalized = {};
+    for (const [key, value] of Object.entries(values)) {
+      const pair = key.replace("/", ",");
+      normalized[pair] = value == null ? -1 : value;
+    }
+    map.set(row.id, normalized);
+  }
   return map;
 }
 
