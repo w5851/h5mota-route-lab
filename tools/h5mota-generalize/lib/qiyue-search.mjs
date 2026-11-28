@@ -9,6 +9,7 @@
 //   4. 剪枝：同一 (位置, 掩码, cishu, huoshan) 下保留资源支配的状态；best-first 用“现在打 boss 的终局 HP”排序。
 // 未建模的脚本（man / coin / blueJewel / specialDoor）不进动作集，只作为缺口统计。
 import { battleDamage, keyOfDoor, zoneDamageMap } from "./qiyue.mjs";
+import { aliveUpperBound, makeBounds } from "./qiyue-bounds.mjs";
 
 const ALL_DIRS = ["up", "down", "left", "right"];
 const DELTA = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
@@ -457,6 +458,9 @@ export function searchQiyue(load, options = {}) {
   const heap = [];
   const unsupported = new Map();
   const start = initialState(load);
+  // 上界剪枝：攻防上限不够 27、或血量上限连 boss 的下界伤害（18312）都不到的状态，永远赢不了。
+  const bounds = options.bounds === false ? null : makeBounds(load, world, load.enemys[boss.id]);
+  const boundAlive = (s) => !bounds || aliveUpperBound(s, bounds);
   // “最好的状态”按“曾经进过堆的”算，不能只看 popped：
   // beam 截断会让好状态留在堆里没被弹出，否则同一配置换个预算就会报出更差的结果。
   let bestSeen = start;
@@ -488,7 +492,7 @@ export function searchQiyue(load, options = {}) {
   let bestPartial = null;
   let pops = 0;
   const log = [];
-  const counters = { stallOffered: 0, stallPushed: 0, enemyOffered: 0, itemOffered: 0, doorOffered: 0, pushed: 0 };
+  const counters = { stallOffered: 0, stallPushed: 0, enemyOffered: 0, itemOffered: 0, doorOffered: 0, pushed: 0, prunedByBound: 0 };
   // 分桶 beam：按 (攻,防) 分桶，每桶保留 beamPerStat 个最好的状态。
   // 单一 beam 会被同一档属性的大量“血厚/钱多”变体占满，攻防就永远推进不了
   // （2026-11-28 第三轮四次实验都是这么撞墙的）。
@@ -498,6 +502,7 @@ export function searchQiyue(load, options = {}) {
   // 只在入口按 a.cost 判地板会漏掉“打完剩 11 血”的状态。
   const pushIf = (nx) => {
     if (nx.hp < floorHp) return;
+    if (!boundAlive(nx)) { counters.prunedByBound++; return; }
     if (!bestSeen || prio(nx) < prio(bestSeen)) bestSeen = nx;
     heap.push(nx);
   };
@@ -570,6 +575,10 @@ export function reconstructQiyue(state) {
   }
   return chain.reverse();
 }
+
+
+
+
 
 
 

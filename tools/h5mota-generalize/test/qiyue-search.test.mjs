@@ -229,3 +229,43 @@ test("fixture: applyQiyueAction refuses an action that is not affordable", () =>
   assert.equal(r.reject, "not enough money");
 });
 
+
+// 上界剪枝：必须是“合法且保守”的——只有真的赢不了才剪。
+test("bounds: the upper bound only prunes states that cannot win", async () => {
+  const { existsSync } = await import("node:fs");
+  const { join, resolve, dirname } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const { loadQiyue } = await import("../lib/qiyue.mjs");
+  const { aliveUpperBound, makeBounds, upperBound } = await import("../lib/qiyue-bounds.mjs");
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+  const runtimePath = join(repoRoot, "target", "claims", "qiyue-counter-20261128-a", "runtime_qiyuehuoshan.json");
+  const projectDir = join(repoRoot, "target", "ds-work", "towers", "qiyuehuoshan");
+  if (!existsSync(runtimePath) || !existsSync(projectDir)) return;   // 没有样本就跳过
+  const load = loadQiyue({ runtimePath, projectDir });
+  const world = makeSearchWorld(load);
+  const bounds = makeBounds(load, world, load.enemys.E300);
+  const start = initialState(load);
+  // 全塔最优点：攻 27 / 防 27，血量上限 (500+14000)*2 = 29000，boss 下界伤害 18312
+  const ub = upperBound(start, bounds);
+  assert.equal(ub.atk, 27, "attack ceiling comes from the 12 red-jewel buys plus the sword");
+  assert.equal(ub.def, 27);
+  assert.equal(ub.hp, 29000);
+  assert.ok(bounds.bossMinDamage <= 18312, `boss lower bound must not exceed the best case (${bounds.bossMinDamage})`);
+  assert.equal(aliveUpperBound(start, bounds), true, "the start state is still alive");
+  // 反例：把红宝石摊位全买满并把武器摊关掉，攻上限掉到 12 → 破不了防 → 剪掉
+  let closed = 0n, stage = 0n;
+  for (const s of bounds.stalls) {
+    if (/redJewel|sword/.test(s.reward)) closed = closed | (1n << BigInt(s.bit));
+    stage = stage | (1n << BigInt(s.bit));
+  }
+  const spent = { ...start, atk: 12, def: 12, hp: 500, stage, closed };
+  assert.equal(upperBound(spent, bounds).atk, 12);
+  assert.equal(aliveUpperBound(spent, bounds), false, "without attack sources the boss can never be broken");
+  // 反例 2：药水全喝光、血只剩 100 → 血量上限不够挨 boss 的下界伤害 → 剪掉
+  let taken = 0n;
+  for (const it of bounds.hpItems) taken = taken | (1n << BigInt(it.bit));
+  if (bounds.superPotion >= 0) taken = taken | (1n << BigInt(bounds.superPotion));
+  const drained = { ...start, hp: 100, taken };
+  assert.equal(upperBound(drained, bounds).hp, 100);
+  assert.equal(aliveUpperBound(drained, bounds), false, "with every potion gone 100 HP cannot survive the boss");
+});
