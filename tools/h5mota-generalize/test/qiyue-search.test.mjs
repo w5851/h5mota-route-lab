@@ -48,6 +48,38 @@ test("fixture: the search takes the key before the door and reaches the boss", (
   assert.equal(res.best.money, 7, "the slime pays 2 gold");
 });
 
+// 跳跃靴跨钥匙门：有钥匙就顺手开门并计一次；没钥匙也跳得过去，门留着（实测 qiyue-exec-20261128-d 第 73/105 键）
+test("fixture: jumping over a keyed door opens it only when the key is in hand", () => {
+  const mk = (key, shoes) => {
+    const load = build(6, 1, [
+      ...(key ? [[1, 0, { id: "blueKey", cls: "items", trigger: "getItem" }]] : []),
+      [2, 0, { id: "blueDoor", cls: "terrains", trigger: "openDoor", noPass: true }],
+      [4, 0, { id: "redJewel", cls: "items", trigger: "getItem" }],
+      [5, 0, { id: "BOSS", cls: "enemys", noPass: true, trigger: "battle", enemyId: "BOSS" }],
+    ]);
+    load.initial.tools = shoes ? { jumpShoes: shoes } : {};
+    load.initial.loc = { x: 0, y: 0 };
+    return load;
+  };
+  // 有钥匙：从 (0,0) 跳过 (2,0) 的门到 (3,0)... 实际站位由 Dijkstra 决定，只要动作里出现跳跃且开过门即可
+  const withKey = mk(true, 1);
+  const res1 = searchQiyue(withKey, { boss: { x: 5, y: 0, id: "BOSS" }, maxPops: 3000 });
+  assert.ok(res1.best, "with a key the boss is reachable");
+  // 钥匙 + 门 + 宝石 + BOSS = 4 次计数（钥匙也是计数事件）
+  assert.equal(res1.best.ky, 0, "the blue key is spent on the jump");
+  assert.equal(res1.best.cishu, 4, "the jump counts the door it opened");
+  // 没钥匙也能跳过去：门留在原地，但路通了
+  const noKey = mk(false, 1);
+  const res2 = searchQiyue(noKey, { boss: { x: 5, y: 0, id: "BOSS" }, maxPops: 3000 });
+  assert.ok(res2.best, "a keyless jump still crosses the door");
+  assert.equal(res2.best.ky, 0, "no key was consumed");
+  assert.equal(res2.best.cishu, 2, "without the key the jump does not count the door");
+  // 没鞋也没钥匙：门真的挡住，无解
+  const noShoes = mk(false, 0);
+  const res3 = searchQiyue(noShoes, { boss: { x: 5, y: 0, id: "BOSS" }, maxPops: 2000 });
+  assert.equal(res3.best, null, "with neither shoes nor key the door really blocks");
+});
+
 test("fixture: a door without the key stays shut", () => {
   const load = build(6, 1, [
     [2, 0, { id: "redJewel", cls: "items", trigger: "getItem" }],
@@ -129,6 +161,10 @@ test("fixture: killing a king opens its specialDoor", () => {
   const order = reconstructQiyue(res.best).map((c) => `${c.kind}:${c.id}`);
   assert.deepEqual(order, ["enemy:blackKing", "enemy:BOSS"], "king first, then the boss: " + order.join(" > "));
 });
+
+
+
+
 
 
 

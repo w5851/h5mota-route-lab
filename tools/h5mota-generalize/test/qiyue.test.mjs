@@ -113,3 +113,30 @@ test("the model replays the recorded probe step by step", { skip: !haveAll && "n
   const auraStep = sim.steps.find((s) => s.index === 8);
   assert.equal(auraStep.auraDamage, 2, "stepping onto (7,9) charges the 2 damage E300's zone shows there");
 });
+
+// 跳跃靴跨钥匙门（实测 qiyue-exec-20261128-d 第 73 / 105 键）：有钥匙顺手开门并计一次，没钥匙照跳门留着。
+test("simulateKeys: a jump over a keyed door opens it only when the key is in hand", () => {
+  const mk = (keys) => {
+    const W = 5, H = 1;
+    const cell = (x, patch = {}) => ({ x, y: 0, id: "", cls: "", noPass: false, trigger: null, keys: null,
+      enemyId: null, cannotOut: null, cannotIn: null, ...patch });
+    const cells = [cell(0)];
+    cells.push(cell(1, { id: "blueDoor", cls: "terrains", trigger: "openDoor", noPass: true }));
+    cells.push(cell(2), cell(3), cell(4));
+    return { W, H, cells, enemys: {}, values: {}, itemEffect: {}, stalls: {}, scriptOpens: {},
+      at: (x, y) => (x < 0 || x >= W || y < 0 || y >= H ? null : cells[y * W + x]),
+      initial: { hp: 100, atk: 10, def: 10, mdef: 0, money: 0,
+        keys: { yellowKey: 0, blueKey: keys, redKey: 0 }, tools: { jumpShoes: 1 }, loc: { x: 0, y: 0 }, cishu: 0, huoshan: 0 } };
+  };
+  const withKey = simulateKeys(mk(1), ["jumpRight"]);
+  const jump1 = withKey.steps[withKey.steps.length - 1];
+  assert.equal(jump1.event, "jump", "the composite token really jumps");
+  assert.deepEqual([jump1.after.x, jump1.after.y], [2, 0], "two cells forward");
+  assert.equal(jump1.after.keys.blueKey, 0, "the key is spent on the door");
+  assert.equal(jump1.after.cishu, 1, "opening the door counts once");
+
+  const noKey = simulateKeys(mk(0), ["jumpRight"]);
+  const jump2 = noKey.steps[noKey.steps.length - 1];
+  assert.deepEqual([jump2.after.x, jump2.after.y], [2, 0], "a keyless jump still crosses");
+  assert.equal(jump2.after.cishu, 0, "the door stays shut, so nothing is counted");
+});

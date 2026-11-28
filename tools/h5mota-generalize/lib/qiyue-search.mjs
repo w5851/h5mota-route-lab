@@ -8,7 +8,7 @@
 //   3. 状态：位置 + 已拿道具/已杀怪/已开门位掩码 + cishu + huoshan + HP/攻/防/金/钥匙/跳跃靴。
 //   4. 剪枝：同一 (位置, 掩码, cishu, huoshan) 下保留资源支配的状态；best-first 用“现在打 boss 的终局 HP”排序。
 // 未建模的脚本（man / coin / blueJewel / specialDoor）不进动作集，只作为缺口统计。
-import { battleDamage, zoneDamageMap } from "./qiyue.mjs";
+import { battleDamage, keyOfDoor, zoneDamageMap } from "./qiyue.mjs";
 
 const ALL_DIRS = ["up", "down", "left", "right"];
 const DELTA = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
@@ -27,7 +27,8 @@ export function makeSearchWorld(load) {
   load.cells.forEach((c, i) => {
     if (c.trigger === "getItem") { itemIds.set(i, itemIds.size); return; }
     if (c.cls && /^enem/.test(c.cls)) { enemyIds.set(i, enemyIds.size); return; }
-    if (c.trigger === "openDoor" && c.keys && c.keys.length) { doorIds.set(i, doorIds.size); return; }
+    // 2.7 的 dump 里 doorInfo.keys 是 null，钥匙种类编在门 id 上（见 keyOfDoor）
+    if (c.trigger === "openDoor" && keyOfDoor(c.id)) { doorIds.set(i, doorIds.size); return; }
     if (stallByLoc[c.x + "," + c.y]) { stallIds.set(i, stallIds.size); return; }
     if (c.id === "specialDoor") { scriptDoorIds.set(i, scriptDoorIds.size); return; }
   });
@@ -134,9 +135,13 @@ export function moveCosts(world, state) {
         }
       }
       // 跳跃：中间格不可走（否则直接走就行），落点必须完全没有图块。
-      // 不建“转身”边：按方向键本身就是转向（中间格不可走，所以不会走进去），
-      // 而零代价的转身边会在前驱链里造出环，回放路径就会瞎跳。
+      // 实测（qiyue-exec-20261128-d 第 73 键）：跨过钥匙门时会把门顺手开掉——消耗对应钥匙并计一次开门。
+      // 所以中间是钥匙门时，必须真的握着那把钥匙才允许跳。
       if (state.shoes > 0 && !canWalk) {
+        const midCell = ny * world.W + nx;
+        const midDoorBit = world.doorIds.get(midCell);
+        const midDoor = midDoorBit != null && !bit(state.opened, midDoorBit) ? cellAt(world, nx, ny) : null;
+        // 实测（同一份录像第 105 键）：没钥匙也能跳过去，只是门不会被开。所以这里不拦。
         const lx = x + 2 * dx, ly = y + 2 * dy;
         const landing = cellAt(world, lx, ly);
         if (landing && !landing.id) {
@@ -169,7 +174,7 @@ const bestFacing = (mc, world, state, sx, sy, x, y) => {
   const best = arriveAt(mc, world, state, x, y, { standOk: false });
   if (!best) return null;
   const built = pathTo(mc, world, mc.keyOf(sx, sy, mc.startDir), best.key);
-  return { ...best, path: built.steps, jumps: mc.jumps[best.key] };
+  return { ...best, path: built.steps, jumps: built.jumps, jumpMids: built.jumpMids };
 };
 
 // 站到目标格的某一侧并按该方向键交互（打怪/开门/买摊位）
@@ -185,12 +190,13 @@ const bestApproach = (mc, world, state, sx, sy, tx, ty) => {
   }
   if (!best) return null;
   const built = pathTo(mc, world, mc.keyOf(sx, sy, mc.startDir), best.key);
-  return { ...best, path: built.steps, jumps: mc.jumps[best.key] };
+  return { ...best, path: built.steps, jumps: built.jumps, jumpMids: built.jumpMids };
 };
 
 // 把 (格, 朝向) 的前驱链还原成按键序列：相邻格=走一步；隔两格=跳跃；同格换朝向=转身。
 function pathTo(mc, world, startKey, endKey) {
   const out = [];
+  const jumpMids = [];
   let jumpCount = 0;
   let k = endKey;
   let guard = 0;
@@ -201,13 +207,15 @@ function pathTo(mc, world, startKey, endKey) {
     const dir = ALL_DIRS[k & 3];
     if (pcell === cell) out.push({ dir, turn: true });
     else {
-      const dx = Math.abs((cell % world.W) - (pcell % world.W));
-      const dy = Math.abs(((cell / world.W) | 0) - ((pcell / world.W) | 0));
-      out.push({ dir, jump: dx + dy === 2 });
+      const cx = cell % world.W, cy = (cell / world.W) | 0;
+      const px = pcell % world.W, py = (pcell / world.W) | 0;
+      const isJump = Math.abs(cx - px) + Math.abs(cy - py) === 2;
+      if (isJump) { jumpCount++; jumpMids.push(((cy + py) >> 1) * world.W + ((cx + px) >> 1)); }
+      out.push({ dir, jump: isJump });
     }
     k = prev;
   }
-  return { steps: out.reverse(), jumps: jumpCount };
+  return { steps: out.reverse(), jumps: jumpCount, jumpMids: jumpMids.reverse() };
 }
 
 export function expandQiyue(world, state) {
@@ -219,7 +227,7 @@ export function expandQiyue(world, state) {
     const x = c.x, y = c.y;
     if (world.itemIds.has(i) && !bit(state.taken, world.itemIds.get(i))) {
       const st = bestFacing(mc, world, state, state.x, state.y, x, y);
-      if (st) out.push({ kind: "item", cell: i, x, y, id: c.id, cost: st.cost, dir: st.dir, path: st.path, jumps: st.jumps,
+      if (st) out.push({ kind: "item", cell: i, x, y, id: c.id, cost: st.cost, dir: st.dir, path: st.path, jumps: st.jumps, jumpMids: st.jumpMids,
         bit: world.itemIds.get(i) });
       continue;
     }
@@ -230,7 +238,7 @@ export function expandQiyue(world, state) {
       const st = bestApproach(mc, world, state, state.x, state.y, x, y);
       if (st && price != null && state.money >= price) {
         out.push({ kind: "stall", cell: i, x, y, id: c.id, cost: st.cost, dir: st.dir, path: st.path,
-          stand: [st.standX, st.standY], jumps: st.jumps, bit: stall.bit,
+          stand: [st.standX, st.standY], jumps: st.jumps, jumpMids: st.jumpMids, bit: stall.bit,
           stage, price, reward: stall.reward, closes: stage === 1 || stall.closesAfterFirst });
       }
       continue;
@@ -238,13 +246,13 @@ export function expandQiyue(world, state) {
     if (world.enemyIds.has(i) && !bit(state.killed, world.enemyIds.get(i))) {
       const st = bestApproach(mc, world, state, state.x, state.y, x, y);
       if (st) out.push({ kind: "enemy", cell: i, x, y, id: c.enemyId || c.id, cost: st.cost, dir: st.dir,
-        path: st.path, jumps: st.jumps, bit: world.enemyIds.get(i), stand: [st.standX, st.standY] });
+        path: st.path, jumps: st.jumps, jumpMids: st.jumpMids, bit: world.enemyIds.get(i), stand: [st.standX, st.standY] });
       continue;
     }
     if (world.doorIds.has(i) && !bit(state.opened, world.doorIds.get(i))) {
       const st = bestApproach(mc, world, state, state.x, state.y, x, y);
-      if (st) out.push({ kind: "door", cell: i, x, y, id: c.id, key: c.keys[0], cost: st.cost, dir: st.dir,
-        path: st.path, jumps: st.jumps, bit: world.doorIds.get(i), stand: [st.standX, st.standY] });
+      if (st) out.push({ kind: "door", cell: i, x, y, id: c.id, key: keyOfDoor(c.id), cost: st.cost, dir: st.dir,
+        path: st.path, jumps: st.jumps, jumpMids: st.jumpMids, bit: world.doorIds.get(i), stand: [st.standX, st.standY] });
     }
   }
   return out;
@@ -269,11 +277,12 @@ export function initialState(load) {
   };
 }
 
-const withCount = (s) => {
-  let cishu = s.cishu + 1, huoshan = s.huoshan;
-  if (cishu === 5) { cishu = 0; huoshan += 1; }
+const withCountN = (s, n) => {
+  let cishu = s.cishu + n, huoshan = s.huoshan;
+  while (cishu >= 5) { cishu -= 5; huoshan += 1; }
   return { cishu, huoshan };
 };
+const withCount = (s) => withCountN(s, 1);
 
 export function itemEffectOf(load, id) {
   const eff = String(load.itemEffect[id] || "");
@@ -352,13 +361,39 @@ export function searchQiyue(load, options = {}) {
       // 跳跃靴是消耗品：一条路径里用掉几双就得有几双
       const jumpsNeeded = a.jumps || 0;
       if (jumpsNeeded > cur.shoes) continue;
+      // 跳跃跨过的钥匙门：要真有钥匙才跳得过去，跳过去就把门开了（消耗钥匙 + 计一次开门）
+      const crossed = [];
+      let crossedOk = true;
+      for (const mid of a.jumpMids || []) {
+        const bitIdx = world.doorIds.get(mid);
+        if (bitIdx == null || bit(cur.opened, bitIdx)) continue;
+        const door = load.cells[mid];
+        crossed.push({ bit: bitIdx, key: keyOfDoor(door.id) });
+      }
+      // 门只有握着钥匙时才会被顺手开掉；没钥匙就照跳，门留着
+      const avail = { yellowKey: cur.ky || 0, blueKey: cur.kb || 0, redKey: cur.kr || 0 };
+      const openedNow = [];
+      for (const c2 of crossed) {
+        if (c2.key && avail[c2.key] > 0) { avail[c2.key] -= 1; openedNow.push(c2); }
+      }
+      crossedOk = true;
+      const applyCrossed = (nx) => {
+        for (const c2 of openedNow) {
+          nx.opened = setBit(nx.opened, c2.bit);
+          if (c2.key === "yellowKey") nx.ky -= 1;
+          else if (c2.key === "blueKey") nx.kb -= 1;
+          else if (c2.key === "redKey") nx.kr -= 1;
+        }
+        Object.assign(nx, withCountN(nx, 1 + openedNow.length));
+        return nx;
+      };
       if (a.kind === "item") {
         const eff = itemEffectOf(load, a.id);
         if (!eff) { unsupported.set(a.id, "no static item effect"); continue; }
         const nx = { ...cur, hp: cur.hp - a.cost, shoes: cur.shoes - jumpsNeeded, x: a.x, y: a.y, dir: a.dir,
           taken: setBit(cur.taken, a.bit), depth: cur.depth + 1, parent: cur, via: { ...a } };
         applyEffect(nx, eff);
-        Object.assign(nx, withCount(nx));
+        applyCrossed(nx);
         heap.push(nx);
       } else if (a.kind === "stall") {
         const reward = itemEffectOf(load, a.reward) || (/jumpShoes/.test(a.reward) ? { kind: "tool", key: "jumpShoes", amount: 1 } : null);
@@ -373,7 +408,7 @@ export function searchQiyue(load, options = {}) {
           depth: cur.depth + 1, parent: cur, via: { ...a } };
         if (reward.kind === "tool") nx.shoes += reward.amount;
         else applyEffect(nx, reward);
-        Object.assign(nx, withCount(nx));
+        applyCrossed(nx);
         counters.stallPushed++;
         heap.push(nx);
       } else if (a.kind === "door") {
@@ -383,7 +418,7 @@ export function searchQiyue(load, options = {}) {
           x: a.stand ? a.stand[0] : cur.x, y: a.stand ? a.stand[1] : cur.y, dir: a.dir,
           depth: cur.depth + 1, parent: cur, via: { ...a } };
         if (a.key === "yellowKey") nx.ky -= 1; else if (a.key === "blueKey") nx.kb -= 1; else if (a.key === "redKey") nx.kr -= 1;
-        Object.assign(nx, withCount(nx));
+        applyCrossed(nx);
         heap.push(nx);
       } else if (a.kind === "enemy") {
         const enemy = load.enemys[a.id];
@@ -397,7 +432,7 @@ export function searchQiyue(load, options = {}) {
         // 击杀脚本：afterBattle 里的 openDoor（4 个君王怪打开 4 扇 specialDoor）
         const gates = world.opensByEnemy.get(a.cell);
         if (gates) for (const g of gates) nx.gates = setBit(nx.gates, g);
-        Object.assign(nx, withCount(nx));
+        applyCrossed(nx);
         if (a.cell === bossIdx) { if (!best || nx.hp > best.hp) { best = nx; log.push({ boss: nx.hp }); } }
         else heap.push(nx);
       }
@@ -421,6 +456,15 @@ export function reconstructQiyue(state) {
   }
   return chain.reverse();
 }
+
+
+
+
+
+
+
+
+
 
 
 

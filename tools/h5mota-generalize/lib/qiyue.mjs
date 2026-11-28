@@ -90,6 +90,15 @@ export function parseStalls(floor) {
   return stalls;
 }
 
+// 钥匙门的钥匙种类：dump 里 doorInfo.keys 是 null（2.7 把钥匙种类编在门 id 里），只能按门 id 认。
+export function keyOfDoor(id) {
+  if (!id || typeof id !== "string") return null;
+  if (/^yellowDoor/.test(id)) return "yellowKey";
+  if (/^blueDoor/.test(id)) return "blueKey";
+  if (/^redDoor/.test(id)) return "redKey";
+  return null;
+}
+
 // afterBattle 里的 openDoor 脚本：杀死某格怪以后打开另一个 specialDoor。
 export function parseScriptOpens(floor) {
   const opens = {};
@@ -193,14 +202,27 @@ export function simulateKeys(load, keys, options = {}) {
     // 消耗一双，不计数、不结算领域伤害。
     if (key === "useJump") {
       const [dx, dy] = DIRS[state.dir] || [0, 0];
+      const mid = at(state.loc.x + dx, state.loc.y + dy);
       const landing = at(state.loc.x + 2 * dx, state.loc.y + 2 * dy);
       if (!state.tools.jumpShoes) { unsupported.push({ index: i, key, reason: "no 跳跃靴" }); break; }
+      // 实测（qiyue-exec-20261128-d 第 73 键）：跨过钥匙门会顺手把门开掉——扣钥匙并计一次开门。
+      let openedKey = null;
+      // 实测（qiyue-exec-20261128-d 第 73 / 105 键）：跨过钥匙门时，有钥匙就顺手开掉（扣钥匙 + 计一次），
+      // 没钥匙也照样跳过去，门留着。所以这里不因为缺钥匙而拦。
+      const midKey = mid && mid.id && mid.trigger === "openDoor" ? keyOfDoor(mid.id) : null;
+      if (midKey && (state.keys[midKey] || 0) > 0) {
+        state.keys[midKey] -= 1;
+        openedKey = midKey;
+        mid.id = "";
+        shengji(state);
+        zone = zoneDamageMap(world, state.huoshan);
+      }
       if (!landing || landing.id) { unsupported.push({ index: i, key, reason: "jump landing cell is not empty" }); break; }
       state.tools.jumpShoes -= 1;
       if (!state.tools.jumpShoes) delete state.tools.jumpShoes;
       state.loc = { x: landing.x, y: landing.y };
       steps.push({ index: i, key, event: "jump", moved: true, from: [before.x, before.y],
-        to: [landing.x, landing.y], before, after: snapshot(state), zone: zoneToObject(zone) });
+        to: [landing.x, landing.y], openedKey, before, after: snapshot(state), zone: zoneToObject(zone) });
       continue;
     }
     if (!DIRS[key]) { unsupported.push({ index: i, key, reason: "not a direction" }); break; }
@@ -260,8 +282,8 @@ export function simulateKeys(load, keys, options = {}) {
       steps.push({ index: i, key, event: "battle", enemy: target.enemyId, damage: dmg.damage,
         before, after: snapshot(state), zone: zoneToObject(zone) });
       continue;
-    } else if (target.trigger === "openDoor" && target.keys && target.keys.length) {
-      const k = target.keys[0];
+    } else if (target.trigger === "openDoor" && keyOfDoor(target.id)) {
+      const k = keyOfDoor(target.id);
       if ((state.keys[k] || 0) <= 0) {
         steps.push({ index: i, key, event: "no-key", moved: false, before, after: snapshot(state), zone: zoneToObject(zone) });
         continue;
@@ -355,4 +377,6 @@ export function expandTokens(keys) {
   }
   return out;
 }
+
+
 
