@@ -479,7 +479,10 @@ export function searchQiyue(load, options = {}) {
     const moneyUseful = Math.min(s.money, 20);
     // 字典序：先攻防进度，再血线，再血量，最后金币。之前用线性加权，
     // 结果“攒 30 金、血量 1”压过了“买掉宝石、血量 3000”，搜索自己把自己饿死。
-    return -progress * 1e6 - hpGap * 1e4 - s.hp * 10 - moneyUseful * 100 + s.depth * 0.01;
+    // huoshan 是全局敌人：每 5 次计数 +1 级，领域范围与每格伤害一起涨，走过的每一步都更贵。
+    // 同样的攻防，huoshan 更低的路线一定更好，所以显式扣分（否则搜索会先花掉计数事件再想走路）。
+    const volcanoCost = (s.huoshan || 0) * 3e5;
+    return -progress * 1e6 - volcanoCost - hpGap * 1e4 - s.hp * 10 - moneyUseful * 100 + s.depth * 0.01;
   };
   let best = null;
   let bestPartial = null;
@@ -506,7 +509,10 @@ export function searchQiyue(load, options = {}) {
     const kept = [];
     for (const s of heap) {
       if (kept.length >= beam) break;
-      const bucket = s.atk + ":" + s.def;
+      // 分桶再按血量档（64→128→…→4096+）：只按攻防分桶时，同档里“血厚”的路线会被“血薄但同攻防”的挤掉，
+      // 而本塔真正的死因就是血量撑不到后期（见 docs/dev/active/2026-11-28_qiyue-sweep-macro.md）。
+      const hpTier = Math.min(6, Math.floor(Math.log2(Math.max(1, s.hp) / 64)));
+      const bucket = s.atk + ":" + s.def + ":" + hpTier;
       const n = perBucket.get(bucket) || 0;
       if (n >= beamPerStat) continue;
       perBucket.set(bucket, n + 1);
@@ -564,6 +570,8 @@ export function reconstructQiyue(state) {
   }
   return chain.reverse();
 }
+
+
 
 
 
