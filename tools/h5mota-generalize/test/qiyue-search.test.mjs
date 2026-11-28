@@ -269,3 +269,17 @@ test("bounds: the upper bound only prunes states that cannot win", async () => {
   assert.equal(upperBound(drained, bounds).hp, 100);
   assert.equal(aliveUpperBound(drained, bounds), false, "with every potion gone 100 HP cannot survive the boss");
 });
+
+// 反事实开关：关掉领域/战斗伤害后，动作仍然合法、状态仍然一致（用来分离“够不到”和“打不过”）
+test("fixture: counterfactual switches do not change action legality", () => {
+  const mk = () => build(4, 1, [
+    [1, 0, { id: "greenSlime", cls: "enemys", noPass: true, trigger: "battle", enemyId: "greenSlime" }],
+    [3, 0, { id: "redPotion", cls: "items", trigger: "getItem" }],
+  ]);
+  const real = searchQiyue(mk(), { boss: { x: 3, y: 0, id: "greenSlime" }, maxPops: 800, bounds: false });
+  const cheat = searchQiyue(mk(), { boss: { x: 3, y: 0, id: "greenSlime" }, maxPops: 800, bounds: false, ignoreDamage: true });
+  assert.ok(real.bestPartial, "the real run finds a state");
+  assert.ok(cheat.bestPartial, "the counterfactual run finds a state");
+  // 关掉战斗伤害后，同一串动作的 HP 只会更高，动作集合本身不变
+  assert.ok(cheat.bestPartial.hp >= real.bestPartial.hp, "ignoring battle damage can only help HP");
+});

@@ -24,7 +24,10 @@ const beamPerStat = argv.includes("--beam-per-stat") ? Number(opt("beam-per-stat
 
 const load = loadQiyue({ runtimePath: runtime, projectDir: project });
 const t0 = Date.now();
-const res = searchQiyue(load, { maxPops: pops, beam, hpFloor, beamPerStat, bounds: opt("bounds", "on") !== "off" });
+const counterfactual = opt("counterfactual", "none");   // none | no-zone | no-damage | both
+const res = searchQiyue(load, { maxPops: pops, beam, hpFloor, beamPerStat, bounds: opt("bounds", "on") !== "off",
+  ignoreZone: counterfactual === "no-zone" || counterfactual === "both",
+  ignoreDamage: counterfactual === "no-damage" || counterfactual === "both" });
 const searchMs = Date.now() - t0;
 // 贪心扫尾：搜索稳定只到 40 个动作上下，完整计划要 ~120 个，所以从搜索终点继续贪心延伸。
 // 它只是把同一套 applyQiyueAction 串起来，产出的仍是合法动作链；模型分依旧只是模型自算分。
@@ -77,6 +80,7 @@ writeFileSync(outPath, JSON.stringify(summary, null, 1) + "\n", "utf8");
 console.log(JSON.stringify({ out: outPath, ms, pops: res.pops, states: res.states,
   best: summary.best, chainLen: chain.length,
   unsupported: res.unsupported.slice(0, 8), logTail: res.log.slice(-3) }, null, 1));
+
 
 
 

@@ -57,6 +57,8 @@ export function zoneAt(world, huoshan) {
   return world.zoneCache.get(huoshan);
 }
 
+const EMPTY_ZONE = new Map();
+
 const cellAt = (world, x, y) =>
   (x < 0 || y < 0 || x >= world.W || y >= world.H ? null : world.load.cells[y * world.W + x]);
 
@@ -82,7 +84,9 @@ export function walkable(world, state, x, y) {
 
 // Dijkstra over (格, 朝向)。返回 cost 数组和查询函数。
 export function moveCosts(world, state) {
-  const zone = zoneAt(world, state.huoshan);
+  // zoneScale=0 是“反事实探针”：把领域伤害关掉，用来分辨“够不到”和“扛不住”哪个是瓶颈。
+  const zoneScale = world.zoneScale ?? 1;
+  const zone = zoneScale === 0 ? EMPTY_ZONE : zoneAt(world, state.huoshan);
   const N = world.W * world.H * 4;
   const cost = new Float64Array(N).fill(Infinity);
   // 没捡过的道具格是“终点”：可以踩上去（这就是捡道具），但不能当路过格——
@@ -123,7 +127,7 @@ export function moveCosts(world, state) {
         const t = cellAt(world, nx, ny);
         const arrowIn = arrowDirOf(t);
         if (arrowIn && arrowIn !== name) continue;                // 逆着箭头进不去
-        const nc = base + (zone.get(nx + "," + ny) || 0);
+        const nc = base + (zone.get(nx + "," + ny) || 0) * zoneScale;
         if (nc < state.hp) {
           const k = keyOf(nx, ny, di);
           const nj = jumps[cur];
@@ -399,11 +403,12 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
     const enemy = load.enemys[a.id];
     const dmg = battleDamage(enemy, { hp: cur.hp - a.cost, atk: cur.atk, def: cur.def, mdef: cur.mdef, items: {} }, load.values);
     if (!dmg || a.cost + dmg.damage >= cur.hp) return { reject: "cannot win" };
-    const nx = { ...cur, hp: cur.hp - a.cost - dmg.damage, money: cur.money + (Number(enemy.money) || 0),
+    const battleCost = world.ignoreDamage ? 0 : dmg.damage;
+    const nx = { ...cur, hp: cur.hp - a.cost - battleCost, money: cur.money + (Number(enemy.money) || 0),
       shoes: cur.shoes - jumpsNeeded,
       x: a.stand ? a.stand[0] : cur.x, y: a.stand ? a.stand[1] : cur.y, dir: a.dir,
       killed: setBit(cur.killed, a.bit), depth: cur.depth + 1, parent: cur,
-      via: { ...a, damage: dmg.damage, boss: a.cell === bossIdx } };
+      via: { ...a, damage: battleCost, boss: a.cell === bossIdx } };
     // 君王怪死后 afterBattle 的 openDoor 脚本：每扇 specialDoor 也是独立计数事件
     const gates = world.opensByEnemy.get(a.cell);
     if (gates) for (const g of gates) nx.gates = setBit(nx.gates, g);
@@ -449,6 +454,9 @@ export function sweepQiyue(world, load, start, opts = {}) {
 
 export function searchQiyue(load, options = {}) {
   const world = makeSearchWorld(load);
+  // 反事实探针：zoneScale=0 关掉领域伤害；ignoreDamage 关掉战斗伤害。
+  if (options.ignoreZone) world.zoneScale = 0;
+  world.ignoreDamage = !!options.ignoreDamage;
   const boss = options.boss || { x: 7, y: 7, id: "E300" };
   const maxPops = options.maxPops ?? 20000;
   const beam = options.beam ?? Infinity;
@@ -575,6 +583,9 @@ export function reconstructQiyue(state) {
   }
   return chain.reverse();
 }
+
+
+
 
 
 
