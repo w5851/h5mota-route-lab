@@ -7,6 +7,7 @@ This directory contains small stable inputs and selected route-lab fixtures.
 - `minimal_tower.json`: smallest local JSON example for smoke-level experiments.
 - `h5mota/Shadow001`: public conversion-tower fixture notes.
 - `h5mota/AnonStory`: local complex-tower fixture notes and selected decoded/replay JSON fixtures.
+- `h5mota/huaxia`: local 华夏之战 project Recon notes; raw files stay git-ignored until a route fixture exists.
 - `h5mota/PokemonDemo`: retained demo route artifacts used by helper scripts.
 
 ## Fixture Rules
