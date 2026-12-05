@@ -1,0 +1,13 @@
+{
+  "game": "threethree",
+  "version": "Ver 1.0",
+  "observedDate": "2026-11-30",
+  "files": {
+    "main.js": "c004ea8b5874fa16e28ed946231e1d6a9625cd88a81c86528410426054e6ba26",
+    "project/project.min.js": "f0fb904b58c6c22aab39e038ebf509f52928bc7eebdbc1aba4763d1f194e68ff",
+    "project/floors.min.js": "5fd9b5f7b5fc58e728c9eca73e33f739703c6537a9823864df5936f9a0b4cbde"
+  },
+  "floorMapSource": "project/floors.min.js",
+  "boardFixture": "F21-F24 map and changeFloor fields only",
+  "baselineUserScore": 1720
+}
