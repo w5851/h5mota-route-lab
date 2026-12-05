@@ -106,36 +106,22 @@ test("coin: picking it up does not add gold", () => {
   assert.equal(result.state.constants.coin, 1);
 });
 
-test("paths: a two-shoe shortcut loses to the walk when only one shoe is left", () => {
-  // review 2026-11-28 的原始反例：同一交互站位有两条路——
-  //   上路：(1,0)(3,0) 是岩浆，跳两次 = 2 双鞋、0 掉血；
-  //   下路：(0,1)…(4,1) 全好走 = 0 双鞋、但要按领域掉血。
-  // 背包只有 1 双鞋时，必须还能给出“走下路”的动作，而不是把整个动作丢掉。
-  // 上路 (1,0)(3,0) 是岩浆：跳两次 = 2 双鞋、0 掉血；下路全好走 = 0 双鞋。
-  // 规则：先按“鞋够不够”过滤，再挑代价最低；打平时保留不花鞋的走法。
+test("paths: keep the HP and shoe tradeoff at each legal approach", () => {
   const load = build(6, 2, [
     [1, 0, { id: "lava", cls: "animates", noPass: true }],
     [3, 0, { id: "lava", cls: "animates", noPass: true }],
     [5, 0, { id: "slime", cls: "enemys", noPass: true, trigger: "battle", enemyId: "greenSlime" }],
   ], { hp: 100 });
   const world = makeSearchWorld(load);
-
-  const one = { ...initialState(load), shoes: 1 };
-  const acts = expandQiyue(world, one).filter((a) => a.kind === "enemy" && a.cell === 5);
-  assert.equal(acts.length, 1, "the slime must still be offered when the shortcut is unaffordable");
-  assert.equal(acts[0].jumps, 0, "the offered path must be the walking one");
-  assert.ok(applyQiyueAction(world, load, one, acts[0], { bossIdx: -1 }).state, "and it must be legal");
-
-  const zero = { ...initialState(load), shoes: 0 };
-  const blocked = expandQiyue(world, zero).filter((a) => a.kind === "enemy" && a.cell === 5);
-  assert.equal(blocked.length, 1, "with no shoes there is still the walk");
-  assert.equal(blocked[0].jumps, 0);
-
-  const two = { ...initialState(load), shoes: 2 };
-  const fast = expandQiyue(world, two).filter((a) => a.kind === "enemy" && a.cell === 5);
-  assert.equal(fast.length, 1);
-  // 两条路同价（这张 fixture 没有领域伤害），打平时保留不花鞋的那条
-  assert.equal(fast[0].jumps, 0, "on a tie the shoe-free path is kept");
+  world.zoneCache.set(0, new Map([[1, 2, 3].map((x) => [x + ",1", 2])].flat()));
+  const get = (shoes) => expandQiyue(world, { ...initialState(load), shoes })
+    .filter((a) => a.id === "greenSlime");
+  const front = (shoes) => get(shoes).filter((a) => a.stand.join() === "4,0").map((a) => [a.jumps, a.cost]);
+  assert.deepEqual(front(0), [[0, 6]]);
+  assert.deepEqual(front(1), [[0, 6], [1, 2]]);
+  assert.deepEqual(front(2), [[0, 6], [1, 2], [2, 0]]);
+  assert.ok(get(2).some((a) => a.stand.join() === "5,1"), "keep the other legal approach");
+  assert.ok(get(2).every((a) => a.stand[0] < world.W), "never wrap (6,0) to (0,1)");
 });
 
 test("paths: with no shoes at all the jump-only action is still offered through walking", () => {

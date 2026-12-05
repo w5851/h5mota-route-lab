@@ -1,5 +1,7 @@
 /target/
 **/*.rs.bk
+__pycache__/
+*.pyc
 /tools/h5mota-adapter/node_modules/
 /tools/h5mota-generalize/node_modules/
 /tools/h5mota-adapter/dist/

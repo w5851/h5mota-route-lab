@@ -48,8 +48,8 @@ test("fixture: the search takes the key before the door and reaches the boss", (
   assert.equal(res.best.money, 7, "the slime pays 2 gold");
 });
 
-// 跳跃靴跨钥匙门：有钥匙就顺手开门并计一次；没钥匙也跳得过去，门留着（实测 qiyue-exec-20261128-d 第 73/105 键）
-test("fixture: jumping over a keyed door opens it only when the key is in hand", () => {
+// An in-place turn doesn't send the movement key that would open the door.
+test("fixture: a pure jump and unlocking a door are separate actions", () => {
   const mk = (key, shoes) => {
     const load = build(6, 1, [
       ...(key ? [[1, 0, { id: "blueKey", cls: "items", trigger: "getItem" }]] : []),
@@ -61,18 +61,26 @@ test("fixture: jumping over a keyed door opens it only when the key is in hand",
     load.initial.loc = { x: 0, y: 0 };
     return load;
   };
-  // 有钥匙：从 (0,0) 跳过 (2,0) 的门到 (3,0)... 实际站位由 Dijkstra 决定，只要动作里出现跳跃且开过门即可
   const withKey = mk(true, 1);
-  const res1 = searchQiyue(withKey, { boss: { x: 5, y: 0, id: "BOSS" }, maxPops: 3000 });
-  assert.ok(res1.best, "with a key the boss is reachable");
-  // 钥匙 + 门 + 宝石 + BOSS = 4 次计数（钥匙也是计数事件）
-  assert.equal(res1.best.ky, 0, "the blue key is spent on the jump");
-  assert.equal(res1.best.cishu, 4, "the jump counts the door it opened");
-  // 没钥匙也能跳过去：门留在原地，但路通了
+  const world = makeSearchWorld(withKey);
+  const start = initialState(withKey);
+  const keyPickup = expandQiyue(world, start).find((a) => a.id === "blueKey");
+  const holding = applyQiyueAction(world, withKey, start, keyPickup).state;
+  const choices = expandQiyue(world, holding);
+  const jump = choices.find((a) => a.id === "redJewel" && a.jumps === 1);
+  const open = choices.find((a) => a.kind === "door" && a.jumps === 0);
+  const jumped = applyQiyueAction(world, withKey, holding, jump).state;
+  const opened = applyQiyueAction(world, withKey, holding, open).state;
+  assert.equal(jumped.kb, 1);
+  assert.equal(jumped.opened, 0n);
+  assert.equal(jumped.cishu, 2);
+  assert.equal(opened.kb, 0);
+  assert.equal(opened.shoes, 1);
+  assert.notEqual(opened.opened, 0n);
   const noKey = mk(false, 1);
   const res2 = searchQiyue(noKey, { boss: { x: 5, y: 0, id: "BOSS" }, maxPops: 3000 });
   assert.ok(res2.best, "a keyless jump still crosses the door");
-  assert.equal(res2.best.ky, 0, "no key was consumed");
+  assert.equal(res2.best.kb, 0, "no key was consumed");
   assert.equal(res2.best.cishu, 2, "without the key the jump does not count the door");
   // 没鞋也没钥匙：门真的挡住，无解
   const noShoes = mk(false, 0);
@@ -98,10 +106,11 @@ test("fixture: 领域 charges HP per step and scales with 火山", () => {
   const base = { x: 0, y: 1, dir: 0, hp: 100, shoes: 0, taken: 0n, killed: 0n, opened: 0n, bought: 0n,
     huoshan: 0, atk: 10, def: 10, money: 5 };
   const mc0 = moveCosts(world, base);
-  assert.equal(mc0.cost[mc0.keyOf(1, 1, 3)], 2, "(1,1) sits in the square ring around (2,0): (0-1+2)*2");
-  assert.equal(mc0.cost[mc0.keyOf(1, 2, 3)], 0, "(1,2) is outside the range-1 square");
+  const costAt = (mc, x, y) => mc.paths(y * world.W + x).next().value.cost;
+  assert.equal(costAt(mc0, 1, 1), 2, "(1,1) sits in the square ring around (2,0): (0-1+2)*2");
+  assert.equal(costAt(mc0, 1, 2), 0, "(1,2) is outside the range-1 square");
   const mc1 = moveCosts(world, { ...base, huoshan: 1 });
-  assert.equal(mc1.cost[mc1.keyOf(1, 1, 3)], 4, "the same ring cell costs (1-1+2)*2 = 4 at 火山 1");
+  assert.equal(costAt(mc1, 1, 1), 4, "the same ring cell costs (1-1+2)*2 = 4 at 火山 1");
 });
 
 test("fixture: expansion only offers modelled actions", () => {
@@ -117,7 +126,7 @@ test("fixture: expansion only offers modelled actions", () => {
   // 走廊里 (1,0) 是钥匙、(2,0) 是宝石；先把这两格走完，门才有站位
   const keyBit = 1n << BigInt(world.itemIds.get(0 * world.W + 1));
   const jewelBit = 1n << BigInt(world.itemIds.get(0 * world.W + 2));
-  const afterJewel = expandQiyue(world, { ...start, taken: keyBit | jewelBit });
+  const afterJewel = expandQiyue(world, { ...start, ky: 1, taken: keyBit | jewelBit });
   assert.ok(new Set(afterJewel.map((a) => a.kind)).has("door"), "after taking the jewel the door becomes approachable");
   assert.ok(!kinds.has("shop"), "this fixture has no shop");
   for (const a of actions) assert.ok(["item", "enemy", "door", "shop"].includes(a.kind), "unknown action " + a.kind);
@@ -266,7 +275,7 @@ test("bounds: the upper bound only prunes states that cannot win", async () => {
   for (const it of bounds.hpItems) taken = taken | (1n << BigInt(it.bit));
   if (bounds.superPotion >= 0) taken = taken | (1n << BigInt(bounds.superPotion));
   const drained = { ...start, hp: 100, taken };
-  const noMerchantHp = { ...bounds, futureMoney: 0, merchantHpRatio: 0 };
+  const noMerchantHp = { ...bounds, merchantHpRatio: 0 };
   assert.equal(upperBound(drained, noMerchantHp).hp, 100);
   assert.equal(aliveUpperBound(drained, noMerchantHp), false, "with every potion gone 100 HP cannot survive the boss");
 });

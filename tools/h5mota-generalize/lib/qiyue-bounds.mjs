@@ -4,7 +4,7 @@
 //
 // 依据（全部来自实测，见 docs/dev/active/2026-11-28_qiyue-win-condition.md）：
 //   - 攻防只能来自摊位（宝石各 +1/+1，剑/盾各 +5）；
-//   - HP 只能来自药水（+= value）和圣水（hp *= 2，越晚拿越大）。
+//   - HP 可来自血瓶和商人，再由圣水翻倍。
 
 /** 从模型里抽出“还剩多少次加攻/加防/加血”的来源，并按 boss 算出死亡阈值。 */
 export function makeBounds(load, world, bossEnemy) {
@@ -22,19 +22,20 @@ export function makeBounds(load, world, bossEnemy) {
   }
   const stalls = [];
   for (const [, stall] of world.stallByCell) {
-    stalls.push({ bit: stall.bit, reward: stall.reward, closes: !!stall.closesAfterFirst });
+    stalls.push({ bit: stall.bit, reward: stall.reward, closes: !!stall.closesAfterFirst,
+      prices: stall.closesAfterFirst ? [stall.price1] : [stall.price1, stall.price2] });
   }
 
-  // 商人可反复用金币换 200 HP。保守地把所有尚未结算的战斗金币（幸运金币按双倍）和
-  // 未拾取的金钱袋都算作可用于购买，避免上界剪枝把“先买血再攒攻防”的路线剪掉。
-  let futureMoney = 0;
-  for (const c of load.cells) {
-    if (c.enemyId) futureMoney += (Number(load.enemys?.[c.enemyId]?.money) || 0) * 2;
-    if (c.id === "moneyPocket" && c.trigger === "getItem") futureMoney += 10;
-  }
-  const merchantHpRatio = Object.values(load.merchants || {})
-    .flatMap((m) => m.options || [])
-    .filter((o) => o.gain?.kind === "hp")
+  const battleGold = [...world.enemyIds].flatMap(([i, bit]) => {
+    const amount = Number(load.enemys?.[load.cells[i].enemyId]?.money) || 0;
+    if (load.enemys[load.cells[i].enemyId] === bossEnemy) return [];
+    return amount > 0 ? [{ bit, amount: amount * 2, id: load.cells[i].enemyId }] : [];
+  });
+  const pocketGold = [...world.itemIds].flatMap(([i, bit]) =>
+    load.cells[i].id === "moneyPocket" ? [{ bit, amount: 10 }] : []);
+  const heals = Object.values(load.merchants || {}).flatMap((m) => m.options || [])
+    .filter((o) => o.gain?.kind === "hp");
+  const merchantHpRatio = heals
     .reduce((best, o) => o.price > 0 ? Math.max(best, (o.gain.amount || 0) / o.price) : best, 0);
 
   // boss 侧的阈值：用“攻防都顶满”的最优情形算最少伤害（任何状态都不可能比这更好，所以是合法下界）。
@@ -62,13 +63,64 @@ export function makeBounds(load, world, bossEnemy) {
   // 实测 h5mota 的 per-turn 伤害是 (turn-1) 次：18313 回合只挨 18312。这里同样留一次余量，
   // 保证下界不高于真实值（上界剪枝必须保守，宁可少剪）。
   const bossMinDamage = Math.max(0, turns - 1) * incomingPerTurn;
-  return { hpItems, superPotion, stalls, atkCeil, defCeil, bossMinDamage, bossDef, bossAtk,
-    futureMoney, merchantHpRatio };
+  const fixedHeal = heals.length && heals.every((o) =>
+    o.price === heals[0].price && o.gain.amount === heals[0].gain.amount) ? heals[0] : null;
+  const pureVolcano = load.tower === "qiyuehuoshan" && bossEnemy === load.enemys.E300 && special === 15;
+  return { hpItems, superPotion, stalls, atkCeil, defCeil, bossMinDamage, bossDef, bossAtk, bossHp,
+    battleGold, pocketGold, merchantHpRatio, fixedHeal, pureVolcano,
+    atkCosts: statCosts(stalls.filter((s) => /redJewel|sword/.test(s.reward))),
+    defCosts: statCosts(stalls.filter((s) => /blueJewel|shield/.test(s.reward))) };
+}
+
+const bitOn = (mask, i) => (((mask ?? 0n) >> BigInt(i)) & 1n) === 1n;
+
+// Each stall contributes a prefix of its remaining purchases. Cache the least
+// cost for each gain by the state of these stalls alone.
+function statCosts(stalls) {
+  const entries = stalls.map((s) => ({ ...s, mask: 1n << BigInt(s.bit), gain: /sword|shield/.test(s.reward) ? 5 : 1 }));
+  const mask = entries.reduce((sum, s) => sum | s.mask, 0n);
+  const cache = new Map();
+  return (s) => {
+    const stage = s.stage & mask, closed = s.closed & mask;
+    const state = (stage << BigInt(stalls.at(-1)?.bit + 1 || 0)) | closed;
+    if (cache.has(state)) return cache.get(state);
+    let costs = [0];
+    for (const stall of entries) {
+      if (closed & stall.mask) continue;
+      const prices = stage & stall.mask ? stall.prices.slice(1) : stall.prices;
+      const next = Array(costs.length + prices.length * stall.gain).fill(Infinity);
+      for (let i = 0; i < costs.length; i++) {
+        let paid = costs[i];
+        next[i] = Math.min(next[i], paid);
+        for (const [stage, price] of prices.entries()) {
+          paid += price;
+          const j = i + (stage + 1) * stall.gain;
+          next[j] = Math.min(next[j], paid);
+        }
+      }
+      costs = next;
+    }
+    cache.set(state, costs);
+    return costs;
+  };
+}
+
+function remainingResources(state, bounds, chargeYellowKing = false) {
+  let hp = state.hp;
+  for (const it of bounds.hpItems) if (!bitOn(state.taken, it.bit)) hp += it.amount;
+  let gold = Math.max(0, state.money);
+  for (const it of bounds.battleGold) {
+    if (!bitOn(state.killed, it.bit)) {
+      gold += chargeYellowKing && it.id === "yellowKing" ? it.amount / 2 : it.amount;
+    }
+  }
+  for (const it of bounds.pocketGold) if (!bitOn(state.taken, it.bit)) gold += it.amount;
+  const multiplier = bounds.superPotion >= 0 && !bitOn(state.taken, bounds.superPotion) ? 2 : 1;
+  return { hp, gold, multiplier };
 }
 
 /** 该状态还能拿到多少攻/防/HP。 */
 export function upperBound(state, bounds) {
-  const bitOn = (mask, i) => (((mask ?? 0n) >> BigInt(i)) & 1n) === 1n;
   let atk = state.atk, def = state.def;
   for (const s of bounds.stalls) {
     if (bitOn(state.closed, s.bit)) continue;
@@ -78,18 +130,42 @@ export function upperBound(state, bounds) {
     else if (/blueJewel/.test(s.reward)) def += remaining;
     else if (/shield/.test(s.reward)) def += 5;
   }
-  let hp = state.hp;
-  for (const it of bounds.hpItems) if (!bitOn(state.taken, it.bit)) hp += it.amount;
-  if (bounds.superPotion >= 0 && !bitOn(state.taken, bounds.superPotion)) hp *= 2;
-  if (bounds.merchantHpRatio > 0) {
-    const availableMoney = Math.max(0, state.money) + bounds.futureMoney;
-    hp += Math.floor(availableMoney * bounds.merchantHpRatio);
+  const { hp, gold, multiplier } = remainingResources(state, bounds);
+  return { atk, def, hp: (hp + Math.ceil(gold * bounds.merchantHpRatio)) * multiplier };
+}
+
+// For this tower, E300 has no battle special besides the movement aura. Bound
+// final HP for each affordable pair of stat gains. All surviving loot is free
+// to collect, all spare gold can be spent at a merchant, and no route damage is
+// charged. Actual routes can only do worse under the verified tile rules.
+export function volcanoBudget(state, bounds) {
+  if (!bounds.pureVolcano) return null;
+  const { hp, gold, multiplier } = remainingResources(state, bounds, !state.constants?.coin);
+  const atkCosts = bounds.atkCosts(state), defCosts = bounds.defCosts(state);
+  let best = { margin: -Infinity, atk: null, def: null, hp: null, damage: null, gold, spent: null, multiplier };
+  for (let a = Math.max(0, bounds.bossDef + 1 - state.atk); a < atkCosts.length; a++) {
+    const atk = state.atk + a;
+    const rounds = Math.ceil(bounds.bossHp / (atk - bounds.bossDef));
+    for (let d = 0; d < defCosts.length; d++) {
+      const spent = atkCosts[a] + defCosts[d];
+      if (spent > gold) continue;
+      const def = state.def + d;
+      const damage = Math.max(0, (rounds - 1) * Math.max(0, bounds.bossAtk - def) - state.mdef);
+      const spare = gold - spent;
+      const heal = bounds.fixedHeal ? Math.floor(spare / bounds.fixedHeal.price) * bounds.fixedHeal.gain.amount
+        : Math.ceil(spare * bounds.merchantHpRatio);
+      const ceiling = (hp + heal) * multiplier;
+      const margin = ceiling - damage;
+      if (margin > best.margin) best = { margin, atk, def, hp: ceiling, damage, gold, spent, multiplier };
+    }
   }
-  return { atk, def, hp };
+  return best;
 }
 
 /** 这个状态还有没有可能赢（不可能就别再扩张了）。 */
 export function aliveUpperBound(state, bounds) {
+  const budget = volcanoBudget(state, bounds);
+  if (budget) return budget.margin > 0;
   const b = upperBound(state, bounds);
   if (b.atk <= bounds.bossDef) return false;          // 攻上限都破不了防
   if (b.hp <= bounds.bossMinDamage) return false;     // 血上限都不够挨最少伤害

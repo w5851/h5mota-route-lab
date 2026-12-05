@@ -1,25 +1,13 @@
-// 七月火山的第二步：把 (cishu, huoshan) 和领域步进代价接进“动作级”搜索。
-//
-// 层序（见 docs/research/ds-mota-search-sop.md）：
-//   1. 移动图：节点 = (格, 朝向)。每踏进一格按当前 huoshan 扣领域伤害（libs checkBlock）；
-//      站在箭头上只能顺着箭头走；“转身”只在目标格不可走时成立（不消耗、不移动、不计数）。
-//   2. 动作：Dijkstra 给出“站到哪儿、朝哪儿”之后，再执行 打怪 / 开门 / 捡道具 / 买跳跃靴 / 打 boss。
-//      跳跃靴是“面向两格、落点完全没有图块”，实测不计数也不结算领域伤害。
-//   3. 状态：位置 + 已拿道具/已杀怪/已开门位掩码 + cishu + huoshan + HP/攻/防/金/钥匙/跳跃靴。
-//   4. 剪枝：同一 (位置, 掩码, cishu, huoshan) 下保留资源支配的状态；best-first 用“现在打 boss 的终局 HP”排序。
-// 未建模的脚本（man / coin / blueJewel / specialDoor）不进动作集，只作为缺口统计。
+// The outer search makes a decision at each battle, purchase, pickup or door.
+// Movement in between is compressed only when it leaves the same world state.
 import { battleDamage, keyOfDoor, zoneDamageMap } from "./qiyue.mjs";
-import { aliveUpperBound, makeBounds } from "./qiyue-bounds.mjs";
+import { aliveUpperBound, makeBounds, volcanoBudget } from "./qiyue-bounds.mjs";
 import { accessFronts, buildAccessGraph } from "./qiyue-regions.mjs";
+import { MinHeap, SearchFrontier } from "./qiyue-heap.mjs";
 
 const ALL_DIRS = ["up", "down", "left", "right"];
-const DELTA = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
-
-const arrowDirOf = (c) => {
-  if (!c || !c.cannotOut) return null;
-  const free = ALL_DIRS.filter((d) => !c.cannotOut.includes(d));
-  return free.length === 1 ? free[0] : null;
-};
+const DELTA = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+const OPPOSITE_DIR = [1, 0, 3, 2];
 
 // 静态可走性：只按“不用开门、不用杀怪就能站”判定（用于区块划分，和搜索时的动态可走性分开）。
 function walkableStatic(load, state, cellIdx) {
@@ -96,7 +84,26 @@ export function makeSearchWorld(load) {
   let coinBit = null;
   for (let i = 0; i < load.cells.length; i++) if (load.cells[i].id === "coin") coinBit = itemIds.get(i) ?? null;
 
+  const steps = new Int16Array(load.cells.length * 4).fill(-1);
+  const jumps = new Int16Array(load.cells.length * 4).fill(-1);
+  const walkEdge = new Uint8Array(load.cells.length * 4);
+  for (const [i, c] of load.cells.entries()) {
+    for (let dir = 0; dir < 4; dir++) {
+      const [dx, dy] = DELTA[dir];
+      const name = ALL_DIRS[dir];
+      const edge = i * 4 + dir;
+      const x = c.x + dx, y = c.y + dy;
+      if (x < 0 || x >= W || y < 0 || y >= H) continue;
+      const next = y * W + x;
+      steps[edge] = next;
+      walkEdge[edge] = !c.cannotOut?.includes(name) && !load.cells[next].cannotIn?.includes(name)
+        && !load.cannotMove?.[c.x + "," + c.y]?.includes(name);
+      const lx = x + dx, ly = y + dy;
+      if (lx >= 0 && lx < W && ly >= 0 && ly < H) jumps[edge] = ly * W + lx;
+    }
+  }
   return { load, W, H, itemIds, enemyIds, doorIds, stallIds, scriptDoorIds, opensByEnemy, stallByCell,
+    steps, jumps, walkEdge,
     regionOf, nRegions, startRegion, merchantByCell, coinBit, zoneCache: new Map() };
 }
 
@@ -125,262 +132,159 @@ export function walkable(world, state, x, y) {
   if (world.stallIds.has(i)) return bit(state.closed, world.stallIds.get(i));   // hide 之后摊位格变空地
   if (!c.id) return true;
   if (c.noPass) return false;
-  if (arrowDirOf(c)) return true;
-  if (world.itemIds.has(i)) return true;   // 道具格可以踩（但只能当“最后一步”，见 moveCosts 的 terminal）
   return true;
 }
 
-// Dijkstra over (格, 朝向)。返回 cost 数组和查询函数。
-export function moveCosts(world, state, opts = {}) {
-  // opts.noJumps：只算“完全不跳”的走法。用来在鞋子不够时提供一条“多花血、不花鞋”的备选路径
-  // （review 2026-11-28 反例：只有 1 双鞋时，跳跃路线被整体丢弃，连走路的备选都没了）。
-  const allowJumps = opts.noJumps ? false : true;
-  const maxJumps = allowJumps ? Math.max(0, state.shoes ?? 0) : 0;
-  // zoneScale=0 是“反事实探针”：把领域伤害关掉，用来分辨“够不到”和“扛不住”哪个是瓶颈。
+// Labels trade HP for shoes, with both resources available to the outer search.
+export function moveCosts(world, state) {
+  const { W } = world;
+  const { cells } = world.load;
   const zoneScale = world.zoneScale ?? 1;
-  const zone = zoneScale === 0 ? EMPTY_ZONE : zoneAt(world, state.huoshan);
-  const N = world.W * world.H * 4;
+  const zone = zoneScale ? zoneAt(world, state.huoshan) : EMPTY_ZONE;
+  const maxJumps = state.shoes ?? 0;
   const stride = maxJumps + 1;
-  const labelCount = N * stride;
-  const labelCost = new Float64Array(labelCount).fill(Infinity);
-  const labelFrom = new Int32Array(labelCount).fill(-1);
-  const labelTerminal = new Uint8Array(labelCount);
-  const cost = new Float64Array(N).fill(Infinity);
-  // 没捡过的道具格是“终点”：可以踩上去（这就是捡道具），但不能当路过格——
-  // 否则路径会顺手把道具捡了，计数 / huoshan 就和模型对不上（实测 qiyue-exec-20261128-c 第 13 个动作）。
-  const jumps = new Int32Array(N).fill(Infinity);
-  const from = new Int32Array(N).fill(-1);
-  const keyOf = (x, y, d) => (y * world.W + x) * 4 + d;
-  const labelKeyOf = (nodeKey, jumpCount) => nodeKey * stride + jumpCount;
-  const nodeKeyOf = (labelKey) => Math.floor(labelKey / stride);
-  const jumpCountOf = (labelKey) => labelKey % stride;
-  const start = keyOf(state.x, state.y, state.dir ?? 0);
-  const startLabel = labelKeyOf(start, 0);
-  labelCost[startLabel] = 0;
-  cost[start] = 0;
-  jumps[start] = 0;
-  const heap = [startLabel];
-  // 先按领域伤害代价、再按跳跃次数（跳跃靴是消耗品，必须计价）
-  const less = (a, b) => (labelCost[a] < labelCost[b]) ||
-    (labelCost[a] === labelCost[b] && jumpCountOf(a) < jumpCountOf(b));
-  const push = (v) => { heap.push(v); let i = heap.length - 1;
-    while (i > 0) { const p = (i - 1) >> 1; if (!less(heap[i], heap[p])) break; [heap[i], heap[p]] = [heap[p], heap[i]]; i = p; } };
-  const pop = () => { const top = heap[0], last = heap.pop();
-    if (heap.length) { heap[0] = last; let i = 0;
-      for (;;) { const l = 2 * i + 1, r = l + 1; let m = i;
-        if (l < heap.length && less(heap[l], heap[m])) m = l;
-        if (r < heap.length && less(heap[r], heap[m])) m = r;
-        if (m === i) break; [heap[i], heap[m]] = [heap[m], heap[i]]; i = m; } }
-    return top; };
-  while (heap.length) {
-    const cur = pop();
-    if (labelTerminal[cur]) continue;                             // 道具格只落脚，不穿越
-    const node = nodeKeyOf(cur);
-    const usedJumps = jumpCountOf(cur);
-    const d = node & 3, cell = node >> 2;
-    const x = cell % world.W, y = (cell / world.W) | 0;
-    const here = cellAt(world, x, y);
-    const base = labelCost[cur];
-    const arrowHere = arrowDirOf(here);
-    for (let di = 0; di < 4; di++) {
-      const name = ALL_DIRS[di];
-      if (arrowHere && arrowHere !== name) continue;             // 站在箭头上只能顺着箭头走
-      const [dx, dy] = DELTA[name];
-      const nx = x + dx, ny = y + dy;
-      const canWalk = walkable(world, state, nx, ny);
-      if (canWalk) {
-        const t = cellAt(world, nx, ny);
-        const arrowIn = arrowDirOf(t);
-        if (arrowIn && arrowIn !== name) continue;                // 逆着箭头进不去
-        // 领域伤害按 0 截断：huoshan 很低而 range 很大时公式会给出负值（引擎里等于回血），
-        // 负权会让 Dijkstra 进入无限松弛——这里只把领域当“不花血”，不当回血来源。
-        const stepCost = Math.max(0, (zone.get(nx + "," + ny) || 0)) * zoneScale;
-        const nc = base + stepCost;
-        if (nc < state.hp) {
-          const k = keyOf(nx, ny, di);
-          const nextLabel = labelKeyOf(k, usedJumps);
-          const itemHere = world.itemIds.has(ny * world.W + nx) && !bit(state.taken, world.itemIds.get(ny * world.W + nx));
-          if (nc < labelCost[nextLabel]) {
-            labelCost[nextLabel] = nc;
-            labelFrom[nextLabel] = cur;
-            labelTerminal[nextLabel] = itemHere ? 1 : 0;
-            if (nc < cost[k] || (nc === cost[k] && usedJumps < jumps[k])) {
-              cost[k] = nc;
-              jumps[k] = usedJumps;
-              from[k] = cur;
-            }
-            push(nextLabel);
-          }
-        }
+  const size = cells.length * stride;
+  const labelCost = new Float64Array(size).fill(Infinity);
+  const from = new Int32Array(size).fill(-1);
+  const arrivalDir = new Uint8Array(size);
+  const entryCost = new Float64Array(cells.length);
+  const empty = new Uint8Array(cells.length);
+  const pass = new Uint8Array(cells.length);
+  const item = new Uint8Array(cells.length);
+  const start = (state.y * W + state.x) * stride;
+  const heap = new MinHeap();
+  labelCost[start] = 0;
+  arrivalDir[start] = state.dir ?? 0;
+  heap.push(start, 0);
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i];
+    empty[i] = !c.id || removed(world, state, i);
+    pass[i] = empty[i] || walkable(world, state, c.x, c.y);
+    item[i] = !empty[i] && world.itemIds.has(i);
+    entryCost[i] = Math.max(0, zone.get(c.x + "," + c.y) || 0) * zoneScale;
+  }
+  while (heap.size) {
+    const { value: label, priority: paid } = heap.pop();
+    if (paid !== labelCost[label]) continue;
+    const cell = Math.floor(label / stride);
+    const jumps = label % stride;
+    if (item[cell]) continue;
+    // Strictly fewer shoes for at most the same HP reaches the same position.
+    let dominated = false;
+    for (let j = 1; j <= jumps; j++) {
+      if (labelCost[label - j] <= paid) { dominated = true; break; }
+    }
+    if (dominated) continue;
+    for (let dir = 0; dir < 4; dir++) {
+      const edge = cell * 4 + dir;
+      const next = world.steps[edge];
+      if (next >= 0 && pass[next] && world.walkEdge[edge]) {
+        const cost = paid + entryCost[next];
+        // With a pickup, the engine receives the item before charging this cell.
+        if (cost < state.hp || item[next]) relax(next * stride + jumps, cost, label, dir);
       }
-      // 跳跃：中间格不可走（否则直接走就行），落点必须完全没有图块。
-      // 实测（qiyue-exec-20261128-d 第 73 键）：跨过钥匙门时会把门顺手开掉——消耗对应钥匙并计一次开门。
-      // 所以中间是钥匙门时，必须真的握着那把钥匙才允许跳。
-      if (allowJumps && state.shoes > 0 && !canWalk) {
-        const midCell = ny * world.W + nx;
-        const midDoorBit = world.doorIds.get(midCell);
-        const midDoor = midDoorBit != null && !bit(state.opened, midDoorBit) ? cellAt(world, nx, ny) : null;
-        // 实测（同一份录像第 105 键）：没钥匙也能跳过去，只是门不会被开。所以这里不拦。
-        const lx = x + 2 * dx, ly = y + 2 * dy;
-        const landing = cellAt(world, lx, ly);
-        if (landing && !landing.id && usedJumps < maxJumps) {
-          const k = keyOf(lx, ly, di);
-          const nextJumps = usedJumps + 1;
-          const nextLabel = labelKeyOf(k, nextJumps);
-          const nc = base;
-          if (nc < labelCost[nextLabel]) {
-            labelCost[nextLabel] = nc;
-            labelFrom[nextLabel] = cur;
-            if (nc < cost[k] || (nc === cost[k] && nextJumps < jumps[k])) {
-              cost[k] = nc;
-              jumps[k] = nextJumps;
-              from[k] = cur;
-            }
-            push(nextLabel);
-          }
-        }
+      if (jumps < maxJumps) {
+        const landing = world.jumps[edge];
+        if (landing >= 0 && empty[landing]) relax(landing * stride + jumps + 1, paid, label, dir);
       }
     }
   }
-  return { cost, jumps, from, keyOf, labelKeyOf, nodeKeyOf, jumpCountOf,
-    labelCost, labelFrom, startLabel, maxJumps, startDir: state.dir ?? 0 };
+  function relax(label, paid, prev, dir) {
+    if (paid >= labelCost[label]) return;
+    labelCost[label] = paid;
+    from[label] = prev;
+    arrivalDir[label] = dir;
+    heap.push(label, paid);
+  }
+  function* paths(cell) {
+    if (cell < 0 || cell >= cells.length) return;
+    let cheapest = Infinity;
+    for (let jumps = 0; jumps <= maxJumps; jumps++) {
+      const end = cell * stride + jumps;
+      const cost = labelCost[end];
+      if (!(cost < cheapest)) continue;
+      const steps = [];
+      for (let current = end; current !== start; current = from[current]) {
+        const prev = from[current];
+        steps.push({ dir: ALL_DIRS[arrivalDir[current]], jump: current % stride !== prev % stride });
+      }
+      cheapest = cost;
+      yield { cost, jumps, path: steps.reverse(), dir: arrivalDir[end] };
+    }
+  }
+  return { paths, empty, item, entryCost };
 }
 
-// 走到某格的最小代价（朝向不重要：交互键自己会把勇士转向目标）
-const arriveAt = (mc, world, state, x, y, { standOk = true, mcNoJump = null, shoes = Infinity } = {}) => {
-  // 站位格不能是“还没捡的道具格”：站上去就等于把它捡了，模型还没走那个动作。
-  const cellIdx = y * world.W + x;
-  if (standOk && world.itemIds.has(cellIdx) && !bit(state.taken, world.itemIds.get(cellIdx))) return null;
-  let best = null;
-  const consider = (src, srcName) => {
-    for (let d = 0; d < 4; d++) {
-      const k = src.keyOf(x, y, d);
-      for (let j = 0; j <= src.maxJumps && j <= shoes; j++) {
-        const labelKey = src.labelKeyOf(k, j);
-        const c = src.labelCost[labelKey];
-        if (!Number.isFinite(c)) continue;
-        if (!best || c < best.cost || (c === best.cost && j < best.jumps)) {
-          best = { cost: c, dir: d, key: k, labelKey, jumps: j, mc: src, via: srcName };
-        }
-      }
-    }
-  };
-  consider(mc, "jump");
-  if (mcNoJump) consider(mcNoJump, "walk");
-  return best;
-};
-
-const bestFacing = (mc, world, state, sx, sy, x, y, extra = {}) => {
-  const best = arriveAt(mc, world, state, x, y, { standOk: false, ...extra });
-  if (!best) return null;
-  const built = pathTo(best.mc, world, best.mc.startLabel, best.labelKey);
-  return { ...best, path: built.steps, jumps: built.jumps, jumpMids: built.jumpMids };
-};
-
-// 站到目标格的某一侧并按该方向键交互（打怪/开门/买摊位）
-const bestApproach = (mc, world, state, sx, sy, tx, ty, extra = {}) => {
-  let best = null;
-  for (let d = 0; d < 4; d++) {
-    const name = ALL_DIRS[d];
-    const [dx, dy] = DELTA[name];
-    const px = tx - dx, py = ty - dy;
-    const arr = arriveAt(mc, world, state, px, py, extra);
-    if (!arr) continue;
-    if (!best || arr.cost < best.cost || (arr.cost === best.cost && arr.jumps < best.jumps)) {
-      best = { cost: arr.cost, dir: d, key: arr.key, labelKey: arr.labelKey, jumps: arr.jumps,
-        standX: px, standY: py, mc: arr.mc };
-    }
-  }
-  if (!best) return null;
-  const built = pathTo(best.mc, world, best.mc.startLabel, best.labelKey);
-  return { ...best, path: built.steps, jumps: built.jumps, jumpMids: built.jumpMids };
-};
-
-// 把 (格, 朝向) 的前驱链还原成按键序列：相邻格=走一步；隔两格=跳跃；同格换朝向=转身。
-function pathTo(mc, world, startKey, endKey) {
-  const out = [];
-  const jumpMids = [];
-  let jumpCount = 0;
-  let k = endKey;
-  let guard = 0;
-  while (k !== startKey && k >= 0 && guard++ < 4096) {
-    const prev = mc.labelFrom[k];
-    if (prev < 0) break;
-    const node = mc.nodeKeyOf(k), prevNode = mc.nodeKeyOf(prev);
-    const cell = node >> 2, pcell = prevNode >> 2;
-    const dir = ALL_DIRS[node & 3];
-    if (pcell === cell) out.push({ dir, turn: true });
-    else {
-      const cx = cell % world.W, cy = (cell / world.W) | 0;
-      const px = pcell % world.W, py = (pcell / world.W) | 0;
-      const isJump = Math.abs(cx - px) + Math.abs(cy - py) === 2;
-      if (isJump) { jumpCount++; jumpMids.push(((cy + py) >> 1) * world.W + ((cx + px) >> 1)); }
-      out.push({ dir, jump: isJump });
-    }
-    k = prev;
-  }
-  return { steps: out.reverse(), jumps: jumpCount, jumpMids: jumpMids.reverse() };
+function removed(world, state, cell) {
+  return (world.itemIds.has(cell) && bit(state.taken, world.itemIds.get(cell)))
+    || (world.doorIds.has(cell) && bit(state.opened, world.doorIds.get(cell)))
+    || (world.enemyIds.has(cell) && bit(state.killed, world.enemyIds.get(cell)))
+    || (world.stallIds.has(cell) && bit(state.closed, world.stallIds.get(cell)))
+    || (world.scriptDoorIds.has(cell) && bit(state.gates, world.scriptDoorIds.get(cell)));
 }
 
 export function expandQiyue(world, state) {
   const mc = moveCosts(world, state);
-  // 同一状态下再算一份“绝不跳”的走法：两条路径（血多/鞋多）互相取舍，不能只剩一条。
-  const mcNJ = moveCosts(world, state, { noJumps: true });
-  const extra = { mcNoJump: mcNJ, shoes: state.shoes ?? 0 };
+  const { load, W } = world;
   const out = [];
-  for (let i = 0; i < world.load.cells.length; i++) {
-    const c = world.load.cells[i];
-    if (!c.id) continue;
-    const x = c.x, y = c.y;
-    if (world.itemIds.has(i) && !bit(state.taken, world.itemIds.get(i))) {
-      const st = bestFacing(mc, world, state, state.x, state.y, x, y, extra);
-      if (st) out.push({ kind: "item", cell: i, x, y, id: c.id, cost: st.cost, dir: st.dir, path: st.path, jumps: st.jumps, jumpMids: st.jumpMids,
-        bit: world.itemIds.get(i) });
+  const standAt = (i) => [i % W, Math.floor(i / W)];
+  for (const [i, c] of load.cells.entries()) {
+    if (mc.empty[i]) {
+      if (!onHandFly(state)) continue;
+      const mirror = load.cells.length - 1 - i;
+      if (mirror === i || !mc.empty[mirror]) continue;
+      const [x, y] = standAt(mirror);
+      for (const p of mc.paths(i)) {
+        out.push({ ...p, kind: "fly", cell: mirror, x, y, id: "centerFly" });
+      }
       continue;
     }
-    if (world.stallIds.has(i) && !bit(state.closed, world.stallIds.get(i))) {
+    const base = { cell: i, x: c.x, y: c.y, id: c.id };
+    if (mc.item[i]) {
+      for (const p of mc.paths(i)) {
+        out.push({ ...base, ...p, kind: "item", bit: world.itemIds.get(i), entryCost: mc.entryCost[i] });
+      }
+      if (!load.gentleClick) continue;
+    }
+    let choices;
+    if (mc.item[i]) {
+      choices = [{ kind: "item", bit: world.itemIds.get(i), gentle: true }];
+    } else if (world.stallByCell.has(i)) {
       const stall = world.stallByCell.get(i);
       const stage = bit(state.stage, stall.bit) ? 1 : 0;
       const price = stage === 0 ? stall.price1 : stall.price2;
-      const st = bestApproach(mc, world, state, state.x, state.y, x, y, extra);
-      if (st && price != null && state.money >= price) {
-        out.push({ kind: "stall", cell: i, x, y, id: c.id, cost: st.cost, dir: st.dir, path: st.path,
-          stand: [st.standX, st.standY], jumps: st.jumps, jumpMids: st.jumpMids, bit: stall.bit,
-          stage, price, reward: stall.reward, closes: stage === 1 || stall.closesAfterFirst });
+      if (price == null || state.money < price) continue;
+      choices = [{ kind: "stall", bit: stall.bit, stage, price, reward: stall.reward, closes: stage === 1 || stall.closesAfterFirst }];
+    } else if (world.enemyIds.has(i)) {
+      choices = [{ kind: "enemy", id: c.enemyId || c.id, bit: world.enemyIds.get(i) }];
+    } else if (world.merchantByCell.has(i)) {
+      const merchant = world.merchantByCell.get(i);
+      choices = merchant.options.flatMap((o, index) => o.price <= state.money
+        ? [{ kind: "merchant", option: o.option ?? index, exitOption: merchant.exitOption, label: o.label, price: o.price, gain: o.gain }]
+        : []);
+    } else if (world.doorIds.has(i)) {
+      const key = keyOfDoor(c.id);
+      if (keyCount(state, key) <= 0) continue;
+      choices = [{ kind: "door", key, bit: world.doorIds.get(i) }];
+    } else continue;
+
+    for (let dir = 0; dir < 4; dir++) {
+      const standIdx = world.steps[i * 4 + OPPOSITE_DIR[dir]];
+      if (standIdx < 0 || mc.item[standIdx] || !world.walkEdge[standIdx * 4 + dir]) continue;
+      const stand = standAt(standIdx);
+      for (const p of mc.paths(standIdx)) {
+        for (const option of choices) out.push({ ...base, ...p, ...option, dir, stand });
       }
-      continue;
-    }
-    if (world.enemyIds.has(i) && !bit(state.killed, world.enemyIds.get(i))) {
-      const st = bestApproach(mc, world, state, state.x, state.y, x, y, extra);
-      if (st) out.push({ kind: "enemy", cell: i, x, y, id: c.enemyId || c.id, cost: st.cost, dir: st.dir,
-        path: st.path, jumps: st.jumps, jumpMids: st.jumpMids, bit: world.enemyIds.get(i), stand: [st.standX, st.standY] });
-      continue;
-    }
-    if (world.merchantByCell.has(i)) {
-      // 商人（老人）：按一次键出选项，选完会自动 revisit，可以反复买。只有钱够的选项才是合法动作。
-      const m = world.merchantByCell.get(i);
-      const st = bestApproach(mc, world, state, state.x, state.y, x, y, extra);
-      if (st) {
-        for (const [oi, o] of m.options.entries()) {
-          if (state.money < o.price) continue;
-          out.push({ kind: "merchant", cell: i, x, y, id: c.id, option: oi, label: o.label, price: o.price,
-            gain: o.gain, cost: st.cost, dir: st.dir, path: st.path, stand: [st.standX, st.standY],
-            jumps: st.jumps, jumpMids: st.jumpMids });
-        }
-      }
-      continue;
-    }
-    if (world.doorIds.has(i) && !bit(state.opened, world.doorIds.get(i))) {
-      const st = bestApproach(mc, world, state, state.x, state.y, x, y, extra);
-      if (st) out.push({ kind: "door", cell: i, x, y, id: c.id, key: keyOfDoor(c.id), cost: st.cost, dir: st.dir,
-        path: st.path, jumps: st.jumps, jumpMids: st.jumpMids, bit: world.doorIds.get(i), stand: [st.standX, st.standY] });
     }
   }
   return out;
 }
 
+const keyCount = (s, key) => (key === "yellowKey" ? s.ky : key === "blueKey" ? s.kb : s.kr) ?? 0;
+const onHandFly = (state) => (state.fly ?? 0) > 0;
+
 export const stateKey = (s) =>
-  `${s.x},${s.y},${s.dir}|${s.taken}|${s.killed}|${s.opened}|${s.stage}|${s.closed}|${s.gates}|${s.regionMask}|${s.cishu}|${s.huoshan}|${s.mdef}`;
+  `${s.x},${s.y}|${s.taken}|${s.killed}|${s.opened}|${s.stage}|${s.closed}|${s.gates}|${s.cishu}|${s.huoshan}|${s.fly ?? 0}|${s.atk},${s.def},${s.mdef}`;
 
 const dominates = (a, b) =>
   a.hp >= b.hp && a.atk >= b.atk && a.def >= b.def && a.mdef >= b.mdef &&
@@ -390,12 +294,12 @@ const dominates = (a, b) =>
 export function initialState(load) {
   const k = load.initial.keys || {};
   return {
-    x: load.initial.loc.x, y: load.initial.loc.y, dir: 0,
+    x: load.initial.loc.x, y: load.initial.loc.y, dir: Math.max(0, ALL_DIRS.indexOf(load.initial.dir)),
     hp: load.initial.hp, atk: load.initial.atk, def: load.initial.def, mdef: load.initial.mdef || 0,
     constants: { ...(load.initial.constants || {}) },
     money: load.initial.money, ky: k.yellowKey || 0, kb: k.blueKey || 0, kr: k.redKey || 0,
-    shoes: (load.initial.tools || {}).jumpShoes || 0,
-    cishu: 0, huoshan: 0, taken: 0n, killed: 0n, opened: 0n, stage: 0n, closed: 0n, gates: 0n, regionMask: 0n,
+    shoes: (load.initial.tools || {}).jumpShoes || 0, fly: (load.initial.tools || {}).centerFly || 0,
+    cishu: load.initial.cishu ?? 0, huoshan: load.initial.huoshan ?? 0, taken: 0n, killed: 0n, opened: 0n, stage: 0n, closed: 0n, gates: 0n, regionMask: 0n,
     depth: 0, parent: null, via: null,
   };
 }
@@ -405,7 +309,6 @@ const withCountN = (s, n) => {
   while (cishu >= 5) { cishu -= 5; huoshan += 1; }
   return { cishu, huoshan };
 };
-const withCount = (s) => withCountN(s, 1);
 
 export function itemEffectOf(load, id) {
   const eff = String(load.itemEffect[id] || "");
@@ -418,6 +321,7 @@ export function itemEffectOf(load, id) {
   const mul = eff.match(/core\.status\.hero\.(\w+) \*= (\d+(?:\.\d+)?)/);
   if (mul) return { kind: mul[1], mul: Number(mul[2]) };
   if (id === "coin") return { kind: "constant", id: "coin" };
+  if (id === "centerFly") return { kind: "fly", amount: 1 };
   if (/Key$/.test(id)) return { kind: "key", key: id, amount: 1 };
   return null;
 }
@@ -436,7 +340,8 @@ function applyEffect(state, eff) {
   else if (eff.kind === "def") state.def += eff.amount;
   else if (eff.kind === "mdef") state.mdef += eff.amount;
   else if (eff.kind === "money") state.money += eff.amount;
-  else if (eff.kind === "constant") return;
+  else if (eff.kind === "constant") state.constants = { ...state.constants, [eff.id]: (state.constants?.[eff.id] ?? 0) + 1 };
+  else if (eff.kind === "fly") state.fly = (state.fly ?? 0) + eff.amount;
   else if (eff.kind === "key") {
     if (eff.key === "yellowKey") state.ky += eff.amount;
     else if (eff.key === "blueKey") state.kb += eff.amount;
@@ -455,33 +360,11 @@ export function bossFinalHp(state, bossEnemy, load) {
 export function applyQiyueAction(world, load, cur, a, opts = {}) {
   const bossIdx = opts.bossIdx;
   const floorHp = opts.hpFloor ?? 0;
-  if (a.cost >= cur.hp) return { reject: "cost exceeds hp" };
-  if (cur.hp - a.cost < floorHp) return { reject: "below hp floor" };
+  const entryCost = a.entryCost ?? 0;
+  if (a.cost - entryCost >= cur.hp) return { reject: "cost exceeds hp" };
+  if (cur.hp - a.cost + entryCost < floorHp) return { reject: "below hp floor" };
   const jumpsNeeded = a.jumps || 0;
   if (jumpsNeeded > cur.shoes) return { reject: "not enough jumpShoes" };
-
-  // 跳跃跨过的钥匙门：手握钥匙才会被顺手开掉（没钥匙照跳，门留着）
-  const crossed = [];
-  for (const mid of a.jumpMids || []) {
-    const bitIdx = world.doorIds.get(mid);
-    if (bitIdx == null || bit(cur.opened, bitIdx)) continue;
-    crossed.push({ bit: bitIdx, key: keyOfDoor(load.cells[mid].id) });
-  }
-  const avail = { yellowKey: cur.ky || 0, blueKey: cur.kb || 0, redKey: cur.kr || 0 };
-  const openedNow = [];
-  for (const c2 of crossed) {
-    if (c2.key && avail[c2.key] > 0) { avail[c2.key] -= 1; openedNow.push(c2); }
-  }
-  const applyCrossed = (nx, extraCounts = 0) => {
-    for (const c2 of openedNow) {
-      nx.opened = setBit(nx.opened, c2.bit);
-      if (c2.key === "yellowKey") nx.ky -= 1;
-      else if (c2.key === "blueKey") nx.kb -= 1;
-      else if (c2.key === "redKey") nx.kr -= 1;
-    }
-    Object.assign(nx, withCountN(nx, 1 + openedNow.length + extraCounts));
-    return nx;
-  };
 
   const markRegion = (nx) => {
     const idx = (nx.y ?? cur.y) * world.W + (nx.x ?? cur.x);
@@ -489,15 +372,22 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
     if (reg >= 0) nx.regionMask = setBit(cur.regionMask, reg);
     return nx;
   };
+  if (a.kind === "fly") {
+    if (!onHandFly(cur)) return { reject: "no centerFly" };
+    const nx = { ...cur, hp: cur.hp - a.cost, shoes: cur.shoes - jumpsNeeded, fly: cur.fly - 1,
+      x: a.x, y: a.y, dir: a.dir, depth: cur.depth + 1, parent: cur, via: { ...a } };
+    return { state: markRegion(nx) };
+  }
   if (a.kind === "item") {
     const eff = itemEffectOf(load, a.id);
     if (!eff) return { reject: "no static item effect" };
-    const nx = { ...cur, hp: cur.hp - a.cost, shoes: cur.shoes - jumpsNeeded, x: a.x, y: a.y, dir: a.dir,
-      taken: setBit(cur.taken, a.bit), constants: { ...(cur.constants || {}) },
-      depth: cur.depth + 1, parent: cur, via: { ...a } };
+    const [x, y] = a.stand ?? [a.x, a.y];
+    const nx = { ...cur, hp: cur.hp - a.cost + entryCost, shoes: cur.shoes - jumpsNeeded, x, y, dir: a.dir,
+      taken: setBit(cur.taken, a.bit), depth: cur.depth + 1, parent: cur, via: { ...a } };
     applyEffect(nx, eff);
-    if (eff.kind === "constant") nx.constants[eff.id] = (nx.constants[eff.id] || 0) + 1;
-    applyCrossed(nx);
+    nx.hp -= entryCost;
+    if (nx.hp <= 0) return { reject: "pickup tile is lethal" };
+    Object.assign(nx, withCountN(nx, 1));
     return { state: markRegion(nx) };
   }
   if (a.kind === "stall") {
@@ -513,10 +403,11 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
       depth: cur.depth + 1, parent: cur, via: { ...a } };
     if (reward.kind === "tool") nx.shoes += reward.amount;
     else applyEffect(nx, reward);
-    applyCrossed(nx);
+    Object.assign(nx, withCountN(nx, 1));
     return { state: markRegion(nx) };
   }
   if (a.kind === "merchant") {
+    if (cur.money < a.price) return { reject: "not enough money" };
     // 实测（review 2026-11-28）：买钥匙会 +1 计数（钥匙是 item 获取，触发 afterGetItem→shengji），
     // 买 200HP 不计数（只改 status:hp）。商人不会让勇士移动，可以反复买。
     const nx = { ...cur, hp: cur.hp - a.cost, money: cur.money - a.price, shoes: cur.shoes - jumpsNeeded,
@@ -527,16 +418,7 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
     else if (a.gain.id === "blueKey") nx.kb += a.gain.amount;
     else if (a.gain.id === "redKey") nx.kr += a.gain.amount;
     else applyEffect(nx, { kind: "tool", key: a.gain.id, amount: a.gain.amount });
-    // 商人本身不是计数事件：只有“买到钥匙”这一下（afterGetItem）算 1 次；顺手跨过的门照常各算 1 次。
-    for (const c2 of openedNow) {
-      nx.opened = setBit(nx.opened, c2.bit);
-      if (c2.key === "yellowKey") nx.ky -= 1;
-      else if (c2.key === "blueKey") nx.kb -= 1;
-      else if (c2.key === "redKey") nx.kr -= 1;
-    }
-    if (openedNow.length || a.gain.kind === "item") {
-      Object.assign(nx, withCountN(nx, openedNow.length + (a.gain.kind === "item" ? 1 : 0)));
-    }
+    if (a.gain.kind === "item") Object.assign(nx, withCountN(nx, 1));
     return { state: markRegion(nx) };
   }
   if (a.kind === "door") {
@@ -546,18 +428,18 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
       x: a.stand ? a.stand[0] : cur.x, y: a.stand ? a.stand[1] : cur.y, dir: a.dir,
       depth: cur.depth + 1, parent: cur, via: { ...a } };
     if (a.key === "yellowKey") nx.ky -= 1; else if (a.key === "blueKey") nx.kb -= 1; else if (a.key === "redKey") nx.kr -= 1;
-    applyCrossed(nx);
+    Object.assign(nx, withCountN(nx, 1));
     return { state: markRegion(nx) };
   }
   if (a.kind === "enemy") {
     const enemy = load.enemys[a.id];
     const dmg = battleDamage(enemy, { hp: cur.hp - a.cost, atk: cur.atk, def: cur.def, mdef: cur.mdef,
-      items: { coin: cur.constants?.coin ? 1 : 0 } }, load.values);
+      items: cur.constants }, load.values);
     // 反事实模式（ignoreDamage）下，战斗伤害本来就是 0，所以也不能用“会打死我”当拒绝理由，
     // 否则“无限血”实验仍然会被真实伤害挡住（review 2026-11-28 指出）。
     const battleCost = world.ignoreDamage ? 0 : (dmg ? dmg.damage : Infinity);
     if (!dmg || a.cost + battleCost >= cur.hp) return { reject: "cannot win" };
-    const hasCoin = world.coinBit != null && bit(cur.taken, world.coinBit);
+    const hasCoin = !!cur.constants?.coin || (world.coinBit != null && bit(cur.taken, world.coinBit));
     const earned = (Number(enemy.money) || 0) * (hasCoin ? 2 : 1);
     const nx = { ...cur, hp: cur.hp - a.cost - battleCost, money: cur.money + earned,
       shoes: cur.shoes - jumpsNeeded,
@@ -566,8 +448,11 @@ export function applyQiyueAction(world, load, cur, a, opts = {}) {
       via: { ...a, damage: battleCost, boss: a.cell === bossIdx } };
     // 君王怪死后 afterBattle 的 openDoor 脚本：每扇 specialDoor 也是独立计数事件
     const gates = world.opensByEnemy.get(a.cell);
-    if (gates) for (const g of gates) nx.gates = setBit(nx.gates, g);
-    applyCrossed(nx, gates ? gates.length : 0);
+    let count = 1;
+    for (const g of gates ?? []) {
+      if (!bit(nx.gates, g)) { nx.gates = setBit(nx.gates, g); count++; }
+    }
+    Object.assign(nx, withCountN(nx, count));
     return { state: markRegion(nx), boss: a.cell === bossIdx };
   }
   return { reject: "unknown action kind" };
@@ -587,7 +472,7 @@ export function sweepQiyue(world, load, start, opts = {}) {
     else if (a.kind === "enemy") v = 2000 + (Number(load.enemys[a.id].money) || 0) * 120;
     else if (a.kind === "item") v = 5000;
     else if (a.kind === "door") v = 300;
-    return v - a.cost * 0.5 - a.price * 40 + dAtk * 900 + dDef * 900;
+    return v - a.cost * 0.5 - (a.price ?? 0) * 40 + dAtk * 900 + dDef * 900;
   };
   let cur = start;
   const actions = [];
@@ -613,17 +498,30 @@ export function searchQiyue(load, options = {}) {
   if (options.ignoreZone) world.zoneScale = 0;
   world.ignoreDamage = !!options.ignoreDamage;
   const boss = options.boss || { x: 7, y: 7, id: "E300" };
+  const objective = options.objective ?? "boss";
+  if (!["boss", "coin", "sword", "shield"].includes(objective)) {
+    throw new Error("Invalid search objective: " + objective);
+  }
+  const hasCoin = (state) => !!state.constants?.coin;
+  const itemReward = objective === "sword" ? "sword1" : objective === "shield" ? "shield1" : null;
+  const targetBit = itemReward == null ? null : [...world.stallByCell.values()].find((stall) => stall.reward === itemReward)?.bit;
+  if (itemReward && targetBit == null) throw new Error("No " + itemReward + " stall found");
+  const acquired = (state) => objective === "coin" ? hasCoin(state) : targetBit != null && bit(state.closed, targetBit);
+  const reached = (state) => acquired(state) && state.hp >= (options.goalHp ?? 1);
   const maxPops = options.maxPops ?? 20000;
   const beam = options.beam ?? Infinity;
   const bossEnemy = load.enemys[boss.id];
   const bossIdx = boss.y * world.W + boss.x;
   const store = new Map();
-  const heap = [];
+  const pending = options.mergePending === false ? null : new Map();
+  const beamPerStat = options.beamPerStat ?? Infinity;
+  const heap = new SearchFrontier(beam, beamPerStat);
   const unsupported = new Map();
-  const start = { ...initialState(load) };
+  const start = { ...(options.start ?? initialState(load)) };
   start.regionMask = start.regionMask || (world.startRegion >= 0 ? (1n << BigInt(world.startRegion)) : 0n);
   // 上界剪枝：攻防上限不够 27、或血量上限连 boss 的下界伤害（18312）都不到的状态，永远赢不了。
-  const bounds = options.bounds === false ? null : makeBounds(load, world, load.enemys[boss.id]);
+  const bounds = options.bounds === false || options.ignoreDamage || (objective !== "boss" && options.heuristic !== "economy")
+    ? null : makeBounds(load, world, load.enemys[boss.id]);
   // 到“最近的宝石摊位所在区块”的最省 (鞋,钥匙) 代价：从每个区块各跑一次标签扩散。
   let jewelCost = null;
   if (options.heuristic === "access2") {
@@ -654,19 +552,106 @@ export function searchQiyue(load, options = {}) {
       jewelCost[r] = best;
     }
   }
-  const boundAlive = (s) => !bounds || aliveUpperBound(s, bounds);
   // “最好的状态”按“曾经进过堆的”算，不能只看 popped：
   // beam 截断会让好状态留在堆里没被弹出，否则同一配置换个预算就会报出更差的结果。
   let bestSeen = start;
-  heap.push(start);
   // 本塔的 boss（E300）要 atk>=27 才破防、def>=27 才把伤害压到 1/回合，
   // 所以“终局 HP”在前期恒为 -1e9、没有梯度；用攻防进度 + 血线 + 金币当启发式。详见
   // docs/dev/active/2026-11-28_qiyue-win-condition.md。
-  const prio = (s) => {
+  const redKing = load.cells.findIndex((c) => c.enemyId === "redKing");
+  const yellowKing = load.cells.findIndex((c) => c.enemyId === "yellowKing");
+  const blackKing = load.cells.findIndex((c) => c.enemyId === "blackKing");
+  const gearKing = objective === "sword" ? blackKing : redKing;
+  const sword = [...world.stallByCell.values()].find((stall) => stall.reward === "sword1");
+  const shield = [...world.stallByCell.values()].find((stall) => stall.reward === "shield1");
+  const coinCell = load.cells.findIndex((c) => c.id === "coin");
+  const target = itemReward ? load.cells.find((c) => world.stallByCell.get(c.y * world.W + c.x)?.bit === targetBit) : null;
+  const isVolcano = load.tower === "qiyuehuoshan";
+  const swordDoor = world.scriptDoorIds.get(5 * world.W + 13);
+  const shoeDoor = world.doorIds.get(7 * world.W + 12);
+  const swordShoe = world.stallByCell.get(7 * world.W + 13);
+  const swordSkeleton = world.enemyIds.get(5 * world.W + 12);
+  const late = (options.heuristic === "route");
+  const invested = new Map();
+  const hpSources = [...world.itemIds].flatMap(([i, bitIndex]) => {
+    const c = load.cells[i];
+    const hp = Number(load.values?.[c.id]);
+    return /Potion$/.test(c.id) && hp > 0 ? [[1n << BigInt(bitIndex), hp]] : [];
+  });
+  const superIdx = world.itemIds.get(load.cells.findIndex((c) => c.id === "superPotion"));
+  const lostHp = (s) => {
+    let pickedHp = invested.get(s.taken);
+    if (pickedHp == null) {
+      pickedHp = hpSources.reduce((sum, [mask, hp]) => sum + ((s.taken & mask) ? hp : 0), 0);
+      if (invested.size < 30_000) invested.set(s.taken, pickedHp);
+    }
+    return pickedHp + load.initial.hp - s.hp;
+  };
+  const landmark = (s, cell) => cell >= 0 && bit(s.killed, world.enemyIds.get(cell));
+  const prio = (s, budget) => {
+    if (options.heuristic === "south-sword" && objective === "sword" && isVolcano) {
+      const open = swordDoor != null && bit(s.gates, swordDoor);
+      const south = shoeDoor != null && bit(s.opened, shoeDoor);
+      const shoesBought = swordShoe != null && bit(s.closed, swordShoe.bit);
+      const skeletonGone = swordSkeleton != null && bit(s.killed, swordSkeleton);
+      const nearSword = Math.abs(s.x - 13) + Math.abs(s.y - 7);
+      const statValue = Math.min(20, s.atk) * 125 + Math.min(21, s.def) * 170;
+      const necessaryGold = Math.max(0, 21 + (south ? 0 : 6) - s.money);
+      return (reached(s) ? -30_000 : 0) - (open ? 2300 : 0)
+        - (skeletonGone ? 2500 : 0) - (south ? 1600 : 0) - (shoesBought ? 950 : 0)
+        - (!south && s.kr ? 1100 : 0) - statValue + necessaryGold * 30
+        + nearSword * 26 - Math.min(3000, s.hp) * 0.31
+        + lostHp(s) * 0.36 + (superIdx != null && bit(s.taken, superIdx) ? 5500 : 0)
+        - Math.min(3, s.shoes) * 65;
+    }
+    if (options.heuristic === "economy" && budget) {
+      const coin = hasCoin(s);
+      const attack = s.atk - 10, defense = s.def - 10;
+      const hpDeficit = Math.max(0, 550 - s.hp);
+      const mobile = Math.min(s.shoes, 3) * 160 + Math.min(2, s.ky) * 65 + Math.min(2, s.kb) * 90 + Math.min(2, s.kr) * 95;
+      const coinDistance = coinCell < 0 ? 0 : Math.abs(s.x - coinCell % world.W) + Math.abs(s.y - Math.floor(coinCell / world.W));
+      const routeScore = Math.min(70, s.money) * 21 + mobile + Math.min(s.hp, 2200) * 0.21 - hpDeficit * 0.70;
+      let progress;
+      if (!coin) {
+        const ready = Math.min(7, attack) * 570 + Math.min(6, defense) * 570;
+        progress = ready + (attack + defense) * 110 + (landmark(s, yellowKing) ? 2800 - coinDistance * 55 : 0);
+      } else {
+        progress = (attack + defense) * 515 + 6800;
+        if (shield && !bit(s.closed, shield.bit) && landmark(s, redKing)) progress += 650;
+        if (sword && !bit(s.closed, sword.bit) && landmark(s, blackKing)) progress += 650;
+      }
+      const targetProgress = acquired(s) ? 12000 : target
+        ? -70 * (Math.abs(s.x - target.x) + Math.abs(s.y - target.y)) : 0;
+      return -(progress + routeScore + 0.25 * budget.margin + targetProgress);
+    }
+    if (itemReward) {
+      const distance = Math.abs(s.x - target.x) + Math.abs(s.y - target.y);
+      return (reached(s) ? -100_000 : 0) - (landmark(s, gearKing) ? 4000 : 0)
+        + Math.max(0, 20 - s.money) * 140 + distance * 35 + lostHp(s) * 0.25
+        - Math.min(2100, s.hp) * 0.65 - 90 * s.shoes - 40 * (s.ky + s.kb + s.kr)
+        - Math.min(20, s.def) * 155 - Math.min(20, s.atk) * 130;
+    }
+    if (options.heuristic === "coin" || (late && !hasCoin(s))) {
+      const attack = Math.min(17, s.atk) - 10;
+      const defense = Math.min(16, s.def) - 10;
+      const moreStats = Math.max(0, s.atk - 17) + Math.max(0, s.def - 16);
+      return -360 * attack - 480 * defense - 200 * moreStats
+        - (landmark(s, yellowKing) ? 4200 : 0) - (hasCoin(s) ? 5000 : 0)
+        - (landmark(s, redKing) ? 450 : 0) - (landmark(s, blackKing) ? 500 : 0)
+        + lostHp(s) * 0.6 + s.huoshan * 85 - Math.min(2600, s.hp) * 0.19
+        - Math.min(45, s.money) * 20 - 50 * Math.min(2, s.shoes)
+        - 25 * (Math.min(s.ky, 2) + Math.min(s.kb, 2) + Math.min(s.kr, 2));
+    }
+    if (late) {
+      const lowHp = Math.max(0, 950 - s.hp);
+      const consumedWater = superIdx != null && bit(s.taken, superIdx);
+      return -(s.atk + s.def) * 800 - Math.min(s.atk, s.def) * 130
+        + lostHp(s) * 0.45 + lowHp * 1.3 - Math.min(s.money, 80) * 33
+        + s.huoshan * 135 - 60 * s.shoes + (consumedWater ? 3600 : 0)
+        - (landmark(s, blackKing) ? 850 : 0) - (landmark(s, redKing) ? 850 : 0);
+    }
     if (options.heuristic === "boss") return -bossFinalHp(s, bossEnemy, load) - s.hp * 1e-3;
-    // access：先追求“进过几个区块”，再看鞋子/钥匙，最后才是攻防。
-    // 依据是反事实实验（docs/dev/active/2026-11-28_qiyue-counterfactual.md）：血量无限时攻也只到 13，
-    // 因为 26 个摊位全在别的区块里，而起始口袋只有 2 格。
+    // The access scores are exploratory. Their approximate graph is never a pruning rule.
     // access2：在 access 的基础上把“离最近的宝石摊位还差几双鞋/几把钥匙”变成梯度。
     // 距离来自区块图的 Pareto 前沿（qiyue_access.mjs 的同一套算法），只当启发式用，不参与判定。
     if (options.heuristic === "access2" && jewelCost) {
@@ -706,49 +691,67 @@ export function searchQiyue(load, options = {}) {
     return toGo * 1e6 + volcanoCost + hpGap * 1e4 - s.hp * 10 - moneyUseful * 100 - s.depth * 0.01;
   };
   let best = null;
-  let bestPartial = null;
+  let goal = null;
+  const rank = (s, budget) => prio(s, budget) + (options.adjustPriority?.(s, budget, world) ?? 0);
+  const startBudget = bounds && volcanoBudget(start, bounds);
+  let bestPriority = rank(start, startBudget);
   let pops = 0;
   const log = [];
-  const counters = { stallOffered: 0, stallPushed: 0, enemyOffered: 0, itemOffered: 0, doorOffered: 0, pushed: 0, prunedByBound: 0 };
-  // 分桶 beam：按 (攻,防) 分桶，每桶保留 beamPerStat 个最好的状态。
-  // 单一 beam 会被同一档属性的大量“血厚/钱多”变体占满，攻防就永远推进不了
-  // （2026-11-28 第三轮四次实验都是这么撞墙的）。
-  const beamPerStat = options.beamPerStat ?? Infinity;
+  const counters = { stallOffered: 0, stallPushed: 0, enemyOffered: 0, itemOffered: 0, doorOffered: 0,
+    pushed: 0, expanded: 0, prunedByBound: 0, prunedBeforeQueue: 0 };
   const floorHp = options.hpFloor ?? 0;
-  // 血量地板必须是“结果侧”的不变量：战斗伤害不在 a.cost 里，
-  // 只在入口按 a.cost 判地板会漏掉“打完剩 11 血”的状态。
+  const groupKey = (state) => {
+    if (beamPerStat === Infinity) return undefined;
+    const hpTier = Math.min(6, Math.floor(Math.log2(Math.max(1, state.hp) / 64)));
+    return [state.atk, state.def, hpTier, Number(hasCoin(state))].join(":");
+  };
+  const enqueue = (state, priority, key) => {
+    if (!pending) return heap.push(state, priority, groupKey(state));
+    const entry = heap.push(state, priority, groupKey(state), (removed) => {
+      const queued = pending.get(key);
+      if (!queued) return;
+      queued.delete(removed);
+      if (!queued.size) pending.delete(key);
+    });
+    if (!entry) return null;
+    const queued = pending.get(key) ?? new Set();
+    queued.add(entry);
+    pending.set(key, queued);
+    return entry;
+  };
   const pushIf = (nx) => {
     if (nx.hp < floorHp) return;
-    if (!boundAlive(nx)) { counters.prunedByBound++; return; }
-    if (!bestSeen || prio(nx) < prio(bestSeen)) bestSeen = nx;
-    heap.push(nx);
-  };
-  const trimBeam = () => {
-    if (beam === Infinity && beamPerStat === Infinity) return;
-    heap.sort((a, b) => prio(a) - prio(b));
-    if (beamPerStat === Infinity) { if (heap.length > beam) heap.length = beam; return; }
-    const perBucket = new Map();
-    const kept = [];
-    for (const s of heap) {
-      if (kept.length >= beam) break;
-      // 分桶再按血量档（64→128→…→4096+）：只按攻防分桶时，同档里“血厚”的路线会被“血薄但同攻防”的挤掉，
-      // 而本塔真正的死因就是血量撑不到后期（见 docs/dev/active/2026-11-28_qiyue-sweep-macro.md）。
-      const hpTier = Math.min(6, Math.floor(Math.log2(Math.max(1, s.hp) / 64)));
-      const bucket = s.atk + ":" + s.def + ":" + hpTier;
-      const n = perBucket.get(bucket) || 0;
-      if (n >= beamPerStat) continue;
-      perBucket.set(bucket, n + 1);
-      kept.push(s);
+    const key = pending ? stateKey(nx) : undefined;
+    if (pending && (store.get(key)?.some((s) => dominates(s, nx))
+        || [...(pending.get(key) ?? [])].some((e) => dominates(e.value, nx)))) {
+      counters.prunedBeforeQueue++;
+      return;
     }
-    heap.length = 0;
-    heap.push(...kept);
+    const budget = bounds && volcanoBudget(nx, bounds);
+    const minScore = Math.max(best?.hp ?? 1, options.minScore ?? 1);
+    if (bounds && (budget ? budget.margin < minScore : !aliveUpperBound(nx, bounds))) {
+      counters.prunedByBound++;
+      return;
+    }
+    const value = rank(nx, budget);
+    if (value < bestPriority) { bestPriority = value; bestSeen = nx; }
+    const entry = enqueue(nx, value, key);
+    if (pending && entry) {
+      for (const other of pending.get(key)) {
+        if (entry !== other && dominates(nx, other.value)) {
+          heap.remove(other);
+          counters.prunedBeforeQueue++;
+        }
+      }
+    }
   };
-  while (heap.length && pops < maxPops) {
-    trimBeam();
-    const cur = heap.shift();
+  enqueue(start, bestPriority, pending ? stateKey(start) : undefined);
+  while (heap.size && pops < maxPops) {
+    const cur = heap.pop();
     pops++;
-    if (!bestPartial || prio(cur) < prio(bestPartial)) bestPartial = cur;
-    if (pops % 2000 === 0) log.push({ pops, heap: heap.length, states: store.size, best: best ? best.hp : null,
+    if (cur.hp >= (options.goalHp ?? 1) && (options.acceptMilestone
+      ? options.acceptMilestone(cur, world) : reached(cur))) { goal = cur; break; }
+    if (pops % 2000 === 0) log.push({ pops, heap: heap.size, states: store.size, best: best ? best.hp : null,
       hp: cur.hp, atk: cur.atk, def: cur.def, money: cur.money, cishu: cur.cishu, huoshan: cur.huoshan });
     const k = stateKey(cur);
     const list = store.get(k);
@@ -756,7 +759,9 @@ export function searchQiyue(load, options = {}) {
     const kept = (list || []).filter((o) => !dominates(cur, o));
     kept.push(cur);
     store.set(k, kept);
+    counters.expanded++;
     for (const a of expandQiyue(world, cur)) {
+      if (options.allowAction && !options.allowAction(cur, a, world)) continue;
       if (a.kind === "stall") counters.stallOffered++;
       else if (a.kind === "enemy") counters.enemyOffered++;
       else if (a.kind === "item") counters.itemOffered++;
@@ -768,13 +773,17 @@ export function searchQiyue(load, options = {}) {
       }
       if (r.boss) {
         if (!best || r.state.hp > best.hp) { best = r.state; log.push({ boss: r.state.hp }); }
+        if (best.hp >= (options.stopScore ?? Infinity)) break;
         continue;
       }
+      if (a.kind === "stall") counters.stallPushed++;
       counters.pushed++;
       pushIf(r.state);
     }
+    if (best && best.hp >= (options.stopScore ?? Infinity)) break;
   }
-  return { best, bestPartial: bestSeen, pops, heapSize: heap.length, states: store.size, log, counters,
+  counters.prunedByBeam = heap.dropped;
+  return { best, goal, bestPartial: bestSeen, pops, heapSize: heap.size, states: store.size, log, counters,
     unsupported: [...unsupported.entries()].map(([id, reason]) => ({ id, reason })) };
 }
 
@@ -785,74 +794,13 @@ export function reconstructQiyue(state) {
     if (cur.via) chain.push({ kind: cur.via.kind, id: cur.via.id, at: [cur.via.x, cur.via.y],
       cost: cur.via.cost, damage: cur.via.damage ?? 0, boss: !!cur.via.boss,
       price: cur.via.price, reward: cur.via.reward, stage: cur.via.stage,
-      option: cur.via.option, gain: cur.via.gain, label: cur.via.label, jumps: cur.via.jumps ?? 0,
+      option: cur.via.option, exitOption: cur.via.exitOption, gain: cur.via.gain, label: cur.via.label,
+      gentle: cur.via.gentle, jumps: cur.via.jumps ?? 0,
       dirName: ALL_DIRS[cur.via.dir ?? 0], path: cur.via.path,
       after: { x: cur.x, y: cur.y, hp: cur.hp, atk: cur.atk, def: cur.def, money: cur.money,
-        cishu: cur.cishu, huoshan: cur.huoshan } });
+        cishu: cur.cishu, huoshan: cur.huoshan, ky: cur.ky, kb: cur.kb, kr: cur.kr,
+        shoes: cur.shoes, fly: cur.fly, coin: !!cur.constants?.coin } });
     cur = cur.parent;
   }
   return chain.reverse();
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

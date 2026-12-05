@@ -13,7 +13,8 @@ export function parseMerchants(floor) {
     if (!ev || ev.type !== "choices") continue;
     const choices = ev.choices || [];
     const options = [];
-    for (const ch of choices) {
+    const exitOption = choices.findIndex((ch) => ch.action?.some((a) => a.type === "exit"));
+    for (const [option, ch] of choices.entries()) {
       const label = String(ch.text || "").trim();
       const action = ch.action || [];
       const guard = action.find((a) => a.type === "if");
@@ -33,9 +34,9 @@ export function parseMerchants(floor) {
         gain = { kind: "hp", id: null, amount: v ? Number(v[1]) : 0 };
       }
       if (!gain) continue;
-      options.push({ label, price, gain });
+      options.push({ option, label, price, gain });
     }
-    if (options.length) merchants[loc] = { loc, options };
+    if (options.length && exitOption >= 0) merchants[loc] = { loc, options, exitOption };
   }
   return merchants;
 }

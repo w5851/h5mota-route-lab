@@ -7,7 +7,7 @@ import { battleDamage, loadQiyue, simulateKeys, zoneDamageMap, shengji } from ".
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const work = process.env.H5MOTA_WORK || join(repoRoot, "target", "ds-work");
-const claims = join(repoRoot, "target", "claims");
+const claims = process.env.H5MOTA_CLAIMS || join(repoRoot, "target", "claims");
 const runtimePath = join(claims, "qiyue-counter-20261128-a", "runtime_qiyuehuoshan.json");
 const probePath = join(claims, "qiyue-counter-20261128-a", "counter-probe.json");
 const projectDir = join(work, "towers", "qiyuehuoshan");
@@ -143,7 +143,7 @@ test("simulateKeys: a jump over a keyed door opens it only when the key is in ha
 
 // 胜负算术：E300 hp 18313 / atk 28 / def 26。这条 fixture 把整塔的“能不能赢”钉死，
 // 免得以后再靠嘴说“上限多少”。（实测来源见 docs/dev/active/2026-11-28_qiyue-win-condition.md）
-test("E300 win condition: atk 27 + def 27 needs more than 18312 HP", () => {
+test("E300 win condition: atk 27 + def 27 needs more than 18312 HP", { skip: !load && "no qiyuehuoshan snapshot" }, () => {
   const tower = load;
   const boss = tower.enemys.E300;
   assert.equal(boss.hp, 18313);
@@ -162,7 +162,7 @@ test("E300 win condition: atk 27 + def 27 needs more than 18312 HP", () => {
   assert.equal(stalls.filter((s) => /blueJewel/.test(s.reward)).length, 6);
   assert.equal(stalls.filter((s) => /sword/.test(s.reward)).length, 1);
   assert.equal(stalls.filter((s) => /shield/.test(s.reward)).length, 1);
-  // 圣水是 hp *= 2：只有它能把这 18312 点伤害扛下来
+  // 圣水是 hp *= 2，以下只核对地图上的药水总量。
   assert.equal(tower.itemEffect.superPotion, "core.status.hero.hp *= 2");
   const potionHp = 500 + tower.cells.reduce((n, c) => {
     if (c.trigger !== "getItem" || !c.id) return n;
@@ -170,6 +170,6 @@ test("E300 win condition: atk 27 + def 27 needs more than 18312 HP", () => {
     return /Potion/.test(c.id) && typeof v === "number" && !/super/.test(c.id) ? n + v : n;
   }, 0);
   assert.ok(potionHp * 2 > 18312, `all potions doubled (${potionHp * 2}) must beat 18312`);
-  assert.ok(potionHp < 18313, "without the 圣水 doubling the hero's HP is not enough");
+  assert.ok(potionHp < 18313, "map potions alone do not fund 18313 HP");
 });
 

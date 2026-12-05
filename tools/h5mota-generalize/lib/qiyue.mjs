@@ -53,6 +53,8 @@ export function loadQiyue({ runtimePath, projectDir }) {
   return {
     tower: dump.name || dump.tower, version: dump.version, hard: dump.hard, floorId: dump.floorId,
     W, H, at, cells: dump.cells,
+    cannotMove: floor.cannotMove || {},
+    gentleClick: !!data.flags?.enableGentleClick,
     values: { ...(data.values || {}), ...(dump.values || {}) },
     enemys,
     itemEffect: itemsJs.itemEffect || {},
@@ -67,6 +69,7 @@ export function loadQiyue({ runtimePath, projectDir }) {
       tools: { ...(dump.items.tools || {}) },
       constants: { ...(dump.items.constants || {}) },
       loc: { x: dump.hero.loc.x, y: dump.hero.loc.y },
+      dir: data.firstData.hero.loc.direction,
       cishu: 0, huoshan: 0,
     },
   };
@@ -279,9 +282,9 @@ export function simulateKeys(load, keys, options = {}) {
           before, after: snapshot(state), zone: zoneToObject(zone) });
         continue;
       }
-       state.hp -= dmg.damage;
-       const earned = (Number(enemy.money) || 0) * (state.constants.coin ? 2 : 1);
-       state.money += earned;     // 战斗奖金，幸运金币持有时翻倍
+      state.hp -= dmg.damage;
+      const earned = (Number(enemy.money) || 0) * (state.constants.coin ? 2 : 1);
+      state.money += earned;
       shengji(state);
       // 实测（qiyue-exec-20261128-g 第 100 键）：杀掉君王怪会触发 afterBattle 的 openDoor 脚本，
       // 那扇 specialDoor 的开门同样是一次计数事件——一次战斗能连跳 2 次 cishu。
