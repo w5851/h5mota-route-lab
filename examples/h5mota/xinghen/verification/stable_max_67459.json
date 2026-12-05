@@ -1,0 +1,400 @@
+{
+  "scope": "Normal / 初入十夜门, stable tile events; one-way region boundaries",
+  "release": {
+    "name": "xinghen",
+    "version": "Ver 1.2.0",
+    "title": "星痕",
+    "engine": 3309
+  },
+  "sources": {
+    "main.js": {
+      "url": "https://h5mota.com/games/xinghen/main.js",
+      "sha256": "10ce5c8c132a639d033adb0d2817d8a8943a02fabe7ba0be5faee2196bf8a884"
+    },
+    "project.min.js": {
+      "url": "https://h5mota.com/games/xinghen/project/project.min.js?v=3309",
+      "sha256": "85d39b3552b9bf085c40fdf6a99fc1ef04861ef7c0e0c2cdadec0cfd1c9b4f2f"
+    },
+    "libs.min.js": {
+      "url": "https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309",
+      "sha256": "1fb55711bf53cf18bd8e1635059cfc5dc6923dc4f7ad566d9601bf80aa8f8fa3"
+    },
+    "floors.min.js": {
+      "url": "https://h5mota.com/games/xinghen/project/floors.min.js?v=3309",
+      "sha256": "8773f0bed6db806a170619d01a61ae8499d7dcc2284a0fe7010f48be5a1fbb93"
+    }
+  },
+  "lowerBound": 67459,
+  "upperBound": 67459,
+  "excludeFrom": 67460,
+  "closed": true,
+  "earlyFrontiers": [
+    {
+      "exit": "fux14",
+      "reached": 1,
+      "retained": 1
+    },
+    {
+      "exit": "fux18",
+      "reached": 17241,
+      "retained": 4002
+    },
+    {
+      "exit": "fux20",
+      "reached": 19,
+      "retained": 5
+    }
+  ],
+  "calibration": [
+    {
+      "first": 20,
+      "entryIndex": 808,
+      "exitIndex": 1136,
+      "battlesCompared": 26
+    },
+    {
+      "first": 24,
+      "entryIndex": 1136,
+      "exitIndex": 1665,
+      "battlesCompared": 36
+    },
+    {
+      "first": 28,
+      "entryIndex": 1665,
+      "exitIndex": 1969,
+      "battlesCompared": 22
+    }
+  ],
+  "fux24Entries": [
+    {
+      "floor": "fux24",
+      "x": 6,
+      "y": 10,
+      "hp": 2138,
+      "atk": 267,
+      "def": 237,
+      "mdef": 240,
+      "exp": 7015,
+      "level": 13,
+      "keys": [
+        0,
+        0,
+        0
+      ],
+      "counter11": 15,
+      "ready": [
+        0,
+        -1
+      ],
+      "equipment": [
+        "sword3",
+        "shield2"
+      ],
+      "sword": 3,
+      "kills": 10,
+      "achievement": 0,
+      "power": null
+    },
+    {
+      "floor": "fux24",
+      "x": 6,
+      "y": 10,
+      "hp": 12,
+      "atk": 267,
+      "def": 237,
+      "mdef": 240,
+      "exp": 7015,
+      "level": 13,
+      "keys": [
+        0,
+        0,
+        0
+      ],
+      "counter11": 15,
+      "ready": [
+        1,
+        -1
+      ],
+      "equipment": [
+        "sword3",
+        "shield2"
+      ],
+      "sword": 3,
+      "kills": 10,
+      "achievement": 0,
+      "power": null
+    }
+  ],
+  "fullProofSha256": "0bb02453f04cf81655d6678d29aad37adf0bdfbaaa04b4e6c833e71f9b86862c",
+  "inputSha256": {
+    "world": "1961b2f54ae82e46c16d5a03d5a41b2a21fd22fb266d20d4b51adcac89ecda68",
+    "trace": "78f76b553e38f0ec6ee5bdf0b017efa6819fd4fadcf8c2a42794fa10c453c3af",
+    "route": "3687aaefea14e197ec64db3343f3e5734b58741f032f4694318ef90fcc08e5f8",
+    "opening": "3ed5c0597e6f7982e24d11455593b12126974ce55424b6909d8b45c63d6e234f",
+    "incoming": "32fa10206b0210363299723c3c65a3a42d7b25c7544ce5119d3679142b4298c6",
+    "solver": "1052b5f5721c9632b4aae9ee3ad623bedd82700a881a1f7cc8f1f9aa09d17195",
+    "fux18": "8942548badd21e67b5e6e23c7997661008af63cba666a5d91034698fb5303307"
+  },
+  "search": {
+    "fux20": [
+      {
+        "relaxedExitCounts": [
+          0,
+          1
+        ],
+        "relaxed": {
+          "mode": "relaxed",
+          "entryHp": 1532,
+          "entryBloodCount": -1,
+          "expanded": 34888,
+          "exits": 2,
+          "bestHp": 2145,
+          "truncated": 0,
+          "stateCapHit": false
+        },
+        "exact": {
+          "mode": "all potions",
+          "entryHp": 1532,
+          "entryBloodCount": -1,
+          "expanded": 3142656,
+          "exits": 2,
+          "bestHp": 2138,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      },
+      {
+        "relaxedExitCounts": [],
+        "relaxed": {
+          "mode": "relaxed",
+          "entryHp": 32,
+          "entryBloodCount": -1,
+          "expanded": 1,
+          "exits": 0,
+          "bestHp": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        },
+        "exact": {
+          "mode": "all potions",
+          "entryHp": 32,
+          "entryBloodCount": -1,
+          "expanded": 1,
+          "exits": 0,
+          "bestHp": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      },
+      {
+        "relaxedExitCounts": [],
+        "relaxed": {
+          "mode": "relaxed",
+          "entryHp": 32,
+          "entryBloodCount": -1,
+          "expanded": 1,
+          "exits": 0,
+          "bestHp": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        },
+        "exact": {
+          "mode": "all potions",
+          "entryHp": 32,
+          "entryBloodCount": -1,
+          "expanded": 1,
+          "exits": 0,
+          "bestHp": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      },
+      {
+        "relaxedExitCounts": [],
+        "relaxed": {
+          "mode": "relaxed",
+          "entryHp": 32,
+          "entryBloodCount": -1,
+          "expanded": 1,
+          "exits": 0,
+          "bestHp": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        },
+        "exact": {
+          "mode": "all potions",
+          "entryHp": 32,
+          "entryBloodCount": -1,
+          "expanded": 1,
+          "exits": 0,
+          "bestHp": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      },
+      {
+        "relaxedExitCounts": [],
+        "relaxed": {
+          "mode": "relaxed",
+          "entryHp": 32,
+          "entryBloodCount": -1,
+          "expanded": 1,
+          "exits": 0,
+          "bestHp": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        },
+        "exact": {
+          "mode": "all potions",
+          "entryHp": 32,
+          "entryBloodCount": -1,
+          "expanded": 1,
+          "exits": 0,
+          "bestHp": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      }
+    ],
+    "fux24Relaxed": [
+      {
+        "mode": "relaxed",
+        "entryHp": 2138,
+        "entryBloodCount": 0,
+        "expanded": 4359825,
+        "exits": 220,
+        "bestHp": 22117,
+        "truncated": 0,
+        "stateCapHit": false
+      },
+      {
+        "mode": "relaxed",
+        "entryHp": 12,
+        "entryBloodCount": 1,
+        "expanded": 431288,
+        "exits": 45,
+        "bestHp": 16439,
+        "truncated": 0,
+        "stateCapHit": false
+      }
+    ],
+    "fux28": [
+      {
+        "count": 0,
+        "closed": true,
+        "relaxed": {
+          "mode": "relaxed",
+          "entryHp": 22117,
+          "entryBloodCount": 0,
+          "expanded": 1446368,
+          "exits": 12156,
+          "bestHp": 66563,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      },
+      {
+        "count": 1,
+        "closed": true,
+        "relaxed": {
+          "mode": "relaxed",
+          "entryHp": 21894,
+          "entryBloodCount": 1,
+          "expanded": 1495860,
+          "exits": 13929,
+          "bestHp": 68338,
+          "truncated": 0,
+          "stateCapHit": false
+        },
+        "exact": {
+          "mode": "all potions",
+          "goal": 67460,
+          "entryHp": 21894,
+          "entryBloodCount": 1,
+          "expanded": 20894,
+          "exits": 0,
+          "bestHp": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      },
+      {
+        "count": 2,
+        "closed": true,
+        "neededHp": 21141,
+        "relaxed": {
+          "mode": "relaxed",
+          "entryHp": 21259,
+          "entryBloodCount": 2,
+          "expanded": 1498189,
+          "exits": 13665,
+          "bestHp": 69326,
+          "truncated": 0,
+          "stateCapHit": false
+        },
+        "atWitnessHp": {
+          "mode": "all potions",
+          "goal": 67460,
+          "entryHp": 21140,
+          "entryBloodCount": 2,
+          "expanded": 50576,
+          "exits": 0,
+          "bestHp": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        },
+        "atNeededHp": {
+          "mode": "all potions",
+          "goal": 67460,
+          "entryHp": 21141,
+          "entryBloodCount": 2,
+          "expanded": 50587,
+          "exits": 1,
+          "bestHp": 67462,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      },
+      {
+        "count": 3,
+        "closed": true,
+        "relaxed": {
+          "mode": "relaxed",
+          "entryHp": 20185,
+          "entryBloodCount": 3,
+          "expanded": 1460834,
+          "exits": 12188,
+          "bestHp": 66506,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      }
+    ],
+    "fux24Count2": [
+      {
+        "mode": "all potions",
+        "goal": 21141,
+        "bloodCountAtExit": 2,
+        "entryHp": 2138,
+        "entryBloodCount": 0,
+        "expanded": 2177,
+        "exits": 0,
+        "bestHp": 0,
+        "truncated": 0,
+        "stateCapHit": false
+      },
+      {
+        "mode": "all potions",
+        "goal": 21141,
+        "bloodCountAtExit": 2,
+        "entryHp": 12,
+        "entryBloodCount": 1,
+        "expanded": 1,
+        "exits": 0,
+        "bestHp": 0,
+        "truncated": 0,
+        "stateCapHit": false
+      }
+    ]
+  }
+}

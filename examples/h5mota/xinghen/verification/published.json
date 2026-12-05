@@ -1,0 +1,401 @@
+{
+  "url": "https://h5mota.com/games/xinghen/",
+  "meta": {
+    "name": "xinghen",
+    "version": "Ver 1.2.0",
+    "title": "星痕",
+    "engine": 3309
+  },
+  "sources": {
+    "main.js": {
+      "url": "https://h5mota.com/games/xinghen/main.js",
+      "sha256": "10ce5c8c132a639d033adb0d2817d8a8943a02fabe7ba0be5faee2196bf8a884"
+    },
+    "project.min.js": {
+      "url": "https://h5mota.com/games/xinghen/project/project.min.js?v=3309",
+      "sha256": "85d39b3552b9bf085c40fdf6a99fc1ef04861ef7c0e0c2cdadec0cfd1c9b4f2f"
+    },
+    "libs.min.js": {
+      "url": "https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309",
+      "sha256": "1fb55711bf53cf18bd8e1635059cfc5dc6923dc4f7ad566d9601bf80aa8f8fa3"
+    },
+    "floors.min.js": {
+      "url": "https://h5mota.com/games/xinghen/project/floors.min.js?v=3309",
+      "sha256": "8773f0bed6db806a170619d01a61ae8499d7dcc2284a0fe7010f48be5a1fbb93"
+    }
+  },
+  "board": {
+    "url": "https://h5mota.com/tower/?name=xinghen",
+    "fetchedAt": "2026-12-02T04:14:22.900834+00:00",
+    "difficulty": "Normal",
+    "ending": "初入十夜门",
+    "rows": [
+      {
+        "id": 2348256,
+        "score": 53946,
+        "verify": -1,
+        "timestamp": 1795239449
+      },
+      {
+        "id": 993418,
+        "score": 53870,
+        "verify": -1,
+        "timestamp": 1650179624
+      },
+      {
+        "id": 993166,
+        "score": 53289,
+        "verify": -1,
+        "timestamp": 1650130105
+      },
+      {
+        "id": 546297,
+        "score": 53224,
+        "verify": -1,
+        "timestamp": 1586747447
+      },
+      {
+        "id": 227060,
+        "score": 52338,
+        "verify": -1,
+        "timestamp": 1563921380
+      }
+    ]
+  },
+  "baseline": {
+    "record": 993418,
+    "boardScore": 53870,
+    "replayScore": 53895,
+    "sha256": "49d0391390b655d63a457c7b84d2df54289117bf5fa42d7931bce34c03ca02ef",
+    "lastBattleDamage": 9510
+  },
+  "replays": [
+    {
+      "route": "routes/xinghen_53953.h5route",
+      "speed": 24,
+      "fullTrace": "target/xinghen-takeover/animation-wait24/replay.json",
+      "pass": true,
+      "importFromTitle": true,
+      "sha256": "fbb313e99ea81a48a0746f3ad8d6bba7611a6601829ebce6a69cf2ab65e86536",
+      "actions": 2677,
+      "win": {
+        "reason": "初入十夜门",
+        "norank": false,
+        "floor": "fux31",
+        "x": 6,
+        "y": 3,
+        "direction": "right",
+        "hp": 53953,
+        "atk": 727,
+        "def": 673,
+        "mdef": 1600,
+        "exp": 21250,
+        "level": 18,
+        "equipment": [
+          "sword3",
+          "shield2"
+        ],
+        "keys": [
+          0,
+          0,
+          0
+        ],
+        "cooldown": [
+          0,
+          0,
+          1,
+          0
+        ],
+        "skill": 0,
+        "skillPower": 1584.69,
+        "counter11": 15,
+        "hard": "Normal",
+        "event": "action",
+        "remaining": 0
+      },
+      "settlement": {
+        "line": "\t[初入十夜门]你的分数是${status:hp}。",
+        "floor": "fux31",
+        "x": 6,
+        "y": 3,
+        "direction": "right",
+        "hp": 53953,
+        "atk": 727,
+        "def": 673,
+        "mdef": 1600,
+        "exp": 21250,
+        "level": 18,
+        "equipment": [
+          "sword3",
+          "shield2"
+        ],
+        "keys": [
+          0,
+          0,
+          0
+        ],
+        "cooldown": [
+          0,
+          0,
+          1,
+          0
+        ],
+        "skill": 0,
+        "skillPower": 1584.69,
+        "counter11": 15,
+        "hard": "Normal",
+        "event": null,
+        "remaining": 0
+      },
+      "pageErrors": [],
+      "lastBattle": {
+        "floor": "fux30",
+        "tx": 6,
+        "ty": 4,
+        "hp": 54423,
+        "damage": 9462,
+        "skillPower": 1584.69
+      }
+    },
+    {
+      "route": "routes/xinghen_53953_1x.h5route",
+      "speed": 1,
+      "fullTrace": "target/xinghen-takeover/native-final-boss1/replay.json",
+      "pass": true,
+      "importFromTitle": true,
+      "sha256": "05d40060695c5478672cf83aac059611b70f4ac44f9cf50bf3a30da89c4ee36c",
+      "actions": 2597,
+      "win": {
+        "reason": "初入十夜门",
+        "norank": false,
+        "floor": "fux31",
+        "x": 6,
+        "y": 3,
+        "direction": "right",
+        "hp": 53953,
+        "atk": 727,
+        "def": 673,
+        "mdef": 1600,
+        "exp": 21250,
+        "level": 18,
+        "equipment": [
+          "sword3",
+          "shield2"
+        ],
+        "keys": [
+          0,
+          0,
+          0
+        ],
+        "cooldown": [
+          0,
+          0,
+          1,
+          0
+        ],
+        "skill": 0,
+        "skillPower": 1584.69,
+        "counter11": 15,
+        "hard": "Normal",
+        "event": "action",
+        "remaining": 0
+      },
+      "settlement": {
+        "line": "\t[初入十夜门]你的分数是${status:hp}。",
+        "floor": "fux31",
+        "x": 6,
+        "y": 3,
+        "direction": "right",
+        "hp": 53953,
+        "atk": 727,
+        "def": 673,
+        "mdef": 1600,
+        "exp": 21250,
+        "level": 18,
+        "equipment": [
+          "sword3",
+          "shield2"
+        ],
+        "keys": [
+          0,
+          0,
+          0
+        ],
+        "cooldown": [
+          0,
+          0,
+          1,
+          0
+        ],
+        "skill": 0,
+        "skillPower": 1584.69,
+        "counter11": 15,
+        "hard": "Normal",
+        "event": null,
+        "remaining": 0
+      },
+      "pageErrors": [],
+      "lastBattle": {
+        "floor": "fux30",
+        "tx": 6,
+        "ty": 4,
+        "hp": 54423,
+        "damage": 9462,
+        "skillPower": 1584.69
+      }
+    }
+  ],
+  "animation": {
+    "failedAt24x": {
+      "sha256": "05d40060695c5478672cf83aac059611b70f4ac44f9cf50bf3a30da89c4ee36c",
+      "error": {
+        "index": 1858,
+        "action": "move:9:6",
+        "target": "bluePotion",
+        "floor": "fux26",
+        "x": 6,
+        "y": 9,
+        "direction": "up",
+        "hp": 16164,
+        "atk": 363,
+        "def": 325,
+        "mdef": 960,
+        "exp": 7015,
+        "level": 13,
+        "equipment": [
+          "sword3",
+          "shield2"
+        ],
+        "keys": [
+          0,
+          0,
+          0
+        ],
+        "cooldown": [
+          0,
+          0,
+          1,
+          0
+        ],
+        "skill": 0,
+        "skillPower": 290.07,
+        "counter11": 15,
+        "hard": "Normal",
+        "event": null,
+        "remaining": 738
+      },
+      "keyArea": [
+        {
+          "name": "hideBlock",
+          "where": "fux23",
+          "x": 6,
+          "y": 7,
+          "id": "exEnemy92",
+          "index": 1056,
+          "elapsed": 33024.29999999888,
+          "trigger": [
+            "    at obj.<computed> [as hideBlock] (eval at evaluate (:290:30), <anonymous>:25:35)",
+            "    at core.hideBlock (https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309:1:380520)",
+            "    at https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309:1:188201",
+            "    at Array.forEach (<anonymous>)"
+          ]
+        },
+        {
+          "name": "removeBlock",
+          "where": "fux24",
+          "x": 6,
+          "y": 7,
+          "id": "exEnemy121",
+          "index": 1062,
+          "elapsed": 33221.5,
+          "trigger": [
+            "    at obj.<computed> [as removeBlock] (eval at evaluate (:290:30), <anonymous>:25:35)",
+            "    at core.removeBlock (https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309:1:380603)",
+            "    at Object.afterBattle (https://h5mota.com/games/xinghen/project/project.min.js?v=3309:1:264489)",
+            "    at obj.<computed> [as afterBattle] (eval at evaluate (:290:30), <anonymous>:26:37)"
+          ]
+        },
+        {
+          "name": "removeBlock",
+          "where": "fux25",
+          "x": 6,
+          "y": 7,
+          "id": "yellowKey",
+          "index": 1115,
+          "elapsed": 34002.5,
+          "trigger": [
+            "    at obj.<computed> [as removeBlock] (eval at evaluate (:290:30), <anonymous>:25:35)",
+            "    at core.removeBlock (https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309:1:380603)",
+            "    at https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309:1:157883",
+            "    at Array.forEach (<anonymous>)"
+          ]
+        }
+      ]
+    },
+    "passedAt24x": {
+      "sha256": "fbb313e99ea81a48a0746f3ad8d6bba7611a6601829ebce6a69cf2ab65e86536",
+      "keyArea": [
+        {
+          "name": "hideBlock",
+          "where": "fux23",
+          "x": 6,
+          "y": 7,
+          "id": "exEnemy92",
+          "index": 1056,
+          "elapsed": 36604,
+          "trigger": [
+            "    at obj.<computed> [as hideBlock] (eval at evaluate (:290:30), <anonymous>:25:35)",
+            "    at core.hideBlock (https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309:1:380520)",
+            "    at https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309:1:188201",
+            "    at Array.forEach (<anonymous>)"
+          ]
+        },
+        {
+          "name": "removeBlock",
+          "where": "fux23",
+          "x": 6,
+          "y": 7,
+          "id": "exEnemy92",
+          "index": 1094,
+          "elapsed": 37428.90000000037,
+          "trigger": [
+            "    at obj.<computed> [as removeBlock] (eval at evaluate (:290:30), <anonymous>:25:35)",
+            "    at core.removeBlock (https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309:1:380603)",
+            "    at https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309:1:157883",
+            "    at Array.forEach (<anonymous>)"
+          ]
+        },
+        {
+          "name": "removeBlock",
+          "where": "fux24",
+          "x": 6,
+          "y": 7,
+          "id": "exEnemy121",
+          "index": 1142,
+          "elapsed": 38674.90000000037,
+          "trigger": [
+            "    at obj.<computed> [as removeBlock] (eval at evaluate (:290:30), <anonymous>:25:35)",
+            "    at core.removeBlock (https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309:1:380603)",
+            "    at Object.afterBattle (https://h5mota.com/games/xinghen/project/project.min.js?v=3309:1:264489)",
+            "    at obj.<computed> [as afterBattle] (eval at evaluate (:290:30), <anonymous>:26:37)"
+          ]
+        },
+        {
+          "name": "removeBlock",
+          "where": "fux25",
+          "x": 6,
+          "y": 7,
+          "id": "yellowKey",
+          "index": 1287,
+          "elapsed": 40860.70000000112,
+          "trigger": [
+            "    at obj.<computed> [as removeBlock] (eval at evaluate (:290:30), <anonymous>:25:35)",
+            "    at core.removeBlock (https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309:1:380603)",
+            "    at events.getItem (https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309:1:207761)",
+            "    at obj.<computed> [as getItem] (eval at evaluate (:290:30), <anonymous>:26:37)"
+          ]
+        }
+      ]
+    }
+  }
+}

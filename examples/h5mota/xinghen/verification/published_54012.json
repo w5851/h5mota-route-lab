@@ -1,0 +1,108 @@
+{
+  "pass": true,
+  "url": "https://h5mota.com/games/xinghen/",
+  "meta": {
+    "name": "xinghen",
+    "version": "Ver 1.2.0",
+    "title": "星痕",
+    "engine": 3309
+  },
+  "sources": {
+    "main.js": {
+      "url": "https://h5mota.com/games/xinghen/main.js",
+      "sha256": "10ce5c8c132a639d033adb0d2817d8a8943a02fabe7ba0be5faee2196bf8a884"
+    },
+    "project.min.js": {
+      "url": "https://h5mota.com/games/xinghen/project/project.min.js?v=3309",
+      "sha256": "85d39b3552b9bf085c40fdf6a99fc1ef04861ef7c0e0c2cdadec0cfd1c9b4f2f"
+    },
+    "libs.min.js": {
+      "url": "https://h5mota.com/games/xinghen/libs/libs.min.js?v=3309",
+      "sha256": "1fb55711bf53cf18bd8e1635059cfc5dc6923dc4f7ad566d9601bf80aa8f8fa3"
+    },
+    "floors.min.js": {
+      "url": "https://h5mota.com/games/xinghen/project/floors.min.js?v=3309",
+      "sha256": "8773f0bed6db806a170619d01a61ae8499d7dcc2284a0fe7010f48be5a1fbb93"
+    }
+  },
+  "sha256": "cd44a1a43da966a94eafade5e31e1dd1c936fc23f5eba088945edd9c7c8771df",
+  "speed": 24,
+  "actions": 2639,
+  "win": {
+    "reason": "初入十夜门",
+    "norank": false,
+    "floor": "fux31",
+    "x": 6,
+    "y": 3,
+    "direction": "right",
+    "hp": 54012,
+    "atk": 727,
+    "def": 673,
+    "mdef": 1600,
+    "exp": 21250,
+    "level": 18,
+    "equipment": [
+      "sword3",
+      "shield2"
+    ],
+    "keys": [
+      0,
+      0,
+      0
+    ],
+    "cooldown": [
+      0,
+      0,
+      1,
+      0
+    ],
+    "skill": 0,
+    "skillPower": 1586.22,
+    "counter11": 15,
+    "hard": "Normal",
+    "event": "action",
+    "remaining": 0
+  },
+  "settlement": {
+    "line": "\t[初入十夜门]你的分数是${status:hp}。",
+    "floor": "fux31",
+    "x": 6,
+    "y": 3,
+    "direction": "right",
+    "hp": 54012,
+    "atk": 727,
+    "def": 673,
+    "mdef": 1600,
+    "exp": 21250,
+    "level": 18,
+    "equipment": [
+      "sword3",
+      "shield2"
+    ],
+    "keys": [
+      0,
+      0,
+      0
+    ],
+    "cooldown": [
+      0,
+      0,
+      1,
+      0
+    ],
+    "skill": 0,
+    "skillPower": 1586.22,
+    "counter11": 15,
+    "hard": "Normal",
+    "event": null,
+    "remaining": 0
+  },
+  "loss": null,
+  "error": null,
+  "pageErrors": [],
+  "timedOut": false,
+  "confirms": [],
+  "dialogs": [],
+  "importFromTitle": true,
+  "replay": "target/xinghen-frontier/timing-54012-native/replay.json"
+}
