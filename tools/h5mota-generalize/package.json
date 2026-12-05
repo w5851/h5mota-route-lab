@@ -1,0 +1,9 @@
+{
+  "name": "h5mota-generalize-engine",
+  "private": true,
+  "type": "module",
+  "description": "Playwright driver for h5mota: start a tower, export engine-true damage tables, replay a searched route step by step.",
+  "dependencies": {
+    "playwright": "1.65.1"
+  }
+}
