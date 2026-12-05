@@ -1,0 +1,2 @@
+# Keep the original floor export local. board.json is the solver fixture.
+/floors.json

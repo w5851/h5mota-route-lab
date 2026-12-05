@@ -1,0 +1,49 @@
+{
+  "enemies": 66,
+  "potions": 8,
+  "hpPerPotion": 300,
+  "maxStatsWithHPPurchase": [
+    27,
+    17
+  ],
+  "minimumGuardDamage": 286,
+  "cases": [
+    {
+      "lastVisit": "no HP purchase",
+      "upper": 2550
+    },
+    {
+      "lastVisit": "HP +500",
+      "priorGuard": false,
+      "lastVisitBottlesAtMost": 8,
+      "otherKillsAtLeast": 39,
+      "damageAtLeast": 349,
+      "upper": 2701
+    },
+    {
+      "lastVisit": "HP +500",
+      "priorGuard": true,
+      "lastVisitBottlesAtMost": 7,
+      "otherKillsAtLeast": 40,
+      "damageAtLeast": 66,
+      "upper": 2684
+    },
+    {
+      "lastVisit": "HP +650",
+      "priorGuard": false,
+      "lastVisitBottlesAtMost": 8,
+      "otherKillsAtLeast": 59,
+      "damageAtLeast": 492,
+      "upper": 2708
+    },
+    {
+      "lastVisit": "HP +650",
+      "priorGuard": true,
+      "lastVisitBottlesAtMost": 7,
+      "otherKillsAtLeast": 60,
+      "damageAtLeast": 230,
+      "upper": 2670
+    }
+  ],
+  "upper": 2708
+}
