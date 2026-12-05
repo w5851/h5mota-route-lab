@@ -1,0 +1,198 @@
+{
+  "scope": "Normal / 初入十夜门, stable tile events; one-way region boundaries",
+  "release": {
+    "name": "xinghen",
+    "version": "Ver 1.2.0",
+    "title": "星痕",
+    "engine": 3309
+  },
+  "lowerBound": 67459,
+  "upperBound": 67459,
+  "excludeFrom": 67460,
+  "closed": true,
+  "earlyFrontiers": [
+    {
+      "exit": "fux14",
+      "reached": 1,
+      "retained": 1
+    },
+    {
+      "exit": "fux18",
+      "reached": 17241,
+      "retained": 4002
+    },
+    {
+      "exit": "fux20",
+      "reached": 19,
+      "retained": 5
+    }
+  ],
+  "calibration": [
+    {
+      "first": 20,
+      "entryIndex": 808,
+      "exitIndex": 1136,
+      "battlesCompared": 26
+    },
+    {
+      "first": 24,
+      "entryIndex": 1136,
+      "exitIndex": 1665,
+      "battlesCompared": 36
+    },
+    {
+      "first": 28,
+      "entryIndex": 1665,
+      "exitIndex": 1969,
+      "battlesCompared": 22
+    }
+  ],
+  "search": {
+    "fux20": [
+      {
+        "relaxed": {
+          "mode": "relaxed",
+          "bestHp": 2145,
+          "expanded": 34888,
+          "truncated": 0,
+          "stateCapHit": false
+        },
+        "exact": {
+          "mode": "all potions",
+          "goal": null,
+          "exits": 2,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      },
+      {
+        "relaxed": {
+          "mode": "relaxed",
+          "bestHp": 0,
+          "expanded": 1,
+          "truncated": 0,
+          "stateCapHit": false
+        },
+        "exact": {
+          "mode": "all potions",
+          "goal": null,
+          "exits": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      },
+      {
+        "relaxed": {
+          "mode": "relaxed",
+          "bestHp": 0,
+          "expanded": 1,
+          "truncated": 0,
+          "stateCapHit": false
+        },
+        "exact": {
+          "mode": "all potions",
+          "goal": null,
+          "exits": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      },
+      {
+        "relaxed": {
+          "mode": "relaxed",
+          "bestHp": 0,
+          "expanded": 1,
+          "truncated": 0,
+          "stateCapHit": false
+        },
+        "exact": {
+          "mode": "all potions",
+          "goal": null,
+          "exits": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      },
+      {
+        "relaxed": {
+          "mode": "relaxed",
+          "bestHp": 0,
+          "expanded": 1,
+          "truncated": 0,
+          "stateCapHit": false
+        },
+        "exact": {
+          "mode": "all potions",
+          "goal": null,
+          "exits": 0,
+          "truncated": 0,
+          "stateCapHit": false
+        }
+      }
+    ],
+    "fux24Relaxed": [
+      {
+        "mode": "relaxed",
+        "bestHp": 22117,
+        "expanded": 4359825,
+        "exits": 220,
+        "truncated": 0,
+        "stateCapHit": false
+      },
+      {
+        "mode": "relaxed",
+        "bestHp": 16439,
+        "expanded": 431288,
+        "exits": 45,
+        "truncated": 0,
+        "stateCapHit": false
+      }
+    ],
+    "fux28": [
+      {
+        "count": 0,
+        "relaxedBestHp": 66563,
+        "relaxedExits": 12156,
+        "relaxedTruncated": 0,
+        "relaxedStateCapHit": false,
+        "exactGoal": null,
+        "exactExits": null,
+        "exactTruncated": null,
+        "exactStateCapHit": null
+      },
+      {
+        "count": 1,
+        "relaxedBestHp": 68338,
+        "relaxedExits": 13929,
+        "relaxedTruncated": 0,
+        "relaxedStateCapHit": false,
+        "exactGoal": 67460,
+        "exactExits": 0,
+        "exactTruncated": 0,
+        "exactStateCapHit": false
+      },
+      {
+        "count": 2,
+        "relaxedBestHp": 69326,
+        "relaxedExits": 13665,
+        "relaxedTruncated": 0,
+        "relaxedStateCapHit": false,
+        "exactGoal": null,
+        "exactExits": null,
+        "exactTruncated": null,
+        "exactStateCapHit": null
+      },
+      {
+        "count": 3,
+        "relaxedBestHp": 66506,
+        "relaxedExits": 12188,
+        "relaxedTruncated": 0,
+        "relaxedStateCapHit": false,
+        "exactGoal": null,
+        "exactExits": null,
+        "exactTruncated": null,
+        "exactStateCapHit": null
+      }
+    ]
+  }
+}
